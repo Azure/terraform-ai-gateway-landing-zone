@@ -1074,12 +1074,14 @@ fragment in its outbound and on-error sections, so every API of the product and 
 | `model` (the provider's, e.g. `gpt-5.4-mini-2026-03-17`), `deploymentName`, `modelAlias`, `backendId` | LLM routing |
 | `outcome`, `statusCode`, `reason`, `errorSource` | see *Outcomes* below |
 | `stream`, `cacheHit`, `durationMs` | the response |
-| `promptTokens`, `responseTokens`, `totalTokens`, `cachedTokens`, `reasoningTokens`, `tokensSource` | see below |
+| `promptTokens`, `responseTokens`, `totalTokens`, `cachedTokens`, `cacheWriteTokens`, `reasoningTokens`, `tokensSource` | see below |
 | `gatewayName`, `gatewayRegion`, `aiGatewayId`, `RequestIp`, `sessionId`, `endUserId` | upstream `ai-usage` fields |
 
 `tokensSource`:
 - `response`: a non-streaming LLM response with a `usage` object (chat completions, Responses API,
-  embeddings). The provider's counts.
+  embeddings, Anthropic Messages). The provider's counts. `promptTokens` always includes `cachedTokens`
+  (read from the prompt cache) and `cacheWriteTokens` (written to it; Anthropic only). Anthropic reports
+  its `input_tokens` without them, so the event adds them.
 - `token-limit`: a streamed response. The total from the token limit's `tokensConsumed` variable; prompt
   and completion stay 0. Verified equal to the gateway log's count. A contract with `usage_events` and
   no `token_limit` gets a metering-only `llm-token-limit` (100,000,000 tokens per minute, LLM requests
