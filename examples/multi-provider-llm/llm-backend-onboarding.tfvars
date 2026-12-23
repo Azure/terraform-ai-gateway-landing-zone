@@ -10,7 +10,6 @@
 # Credentials are Key Vault secret references (versionless URIs, read by the APIM identity,
 # which needs Key Vault Secrets User): no secret value is in Terraform. Create the secrets
 # first (see README.md), then `task apply STACK=llm-backend-onboarding`.
-inference_api_type = "OpenAIV1"
 
 features = {
   # Needed for native Bedrock (/unified-ai/bedrock/...) and the OpenAI-compatible /unified-ai/v1

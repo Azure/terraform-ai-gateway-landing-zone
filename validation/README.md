@@ -100,7 +100,7 @@ exercises the corresponding integration.
 
 | Notebook | Variables to set manually |
 |---|---|
-| `llm-backend-onboarding-runner` | `env`<br>`backend_mode` (`foundry` \| `extra` \| `override`)<br>`llm_backends_config` (inline JSON, for `extra` / `override`)<br>*`model_aliases`*<br>*`inference_api_type` / `features`*<br>*`aws_*` Key Vault secret URIs + region*<br>*`llm_backend_tfvars_name`* |
+| `llm-backend-onboarding-runner` | `env`<br>`backend_mode` (`foundry` \| `extra` \| `override`)<br>`llm_backends_config` (inline JSON, for `extra` / `override`)<br>*`model_aliases`*<br>*`features`*<br>*`aws_*` Key Vault secret URIs + region*<br>*`llm_backend_tfvars_name`* |
 | `citadel-universal-llm-api-all-models-tests` | `env` |
 | `citadel-access-contracts-tests` | `env`<br>*`keyvault_id`* (`""` = platform Key Vault)<br>*`foundry_account_name` / `foundry_project_name` / `foundry_project_id`* (`""` = platform defaults)<br>*`foundry_auth_type`* (`ProjectManagedIdentity` default \| `ApiKey`)<br>*`foundry_managed_identity_audience`* (default `https://cognitiveservices.azure.com`) |
 | `citadel-model-aliases-tests` | `env`<br>`backend_mode`<br>`llm_backends_config` (inline JSON)<br>`model_aliases`<br>`direct_test_model` |

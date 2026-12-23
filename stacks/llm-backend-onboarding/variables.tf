@@ -162,17 +162,6 @@ variable "anthropic_version" {
   default     = "2023-06-01"
 }
 
-variable "inference_api_type" {
-  description = "Universal LLM API contract: AzureOpenAI, AzureAI, OpenAI or OpenAIV1."
-  type        = string
-  default     = "OpenAIV1"
-
-  validation {
-    condition     = contains(["AzureOpenAI", "AzureAI", "OpenAI", "OpenAIV1"], var.inference_api_type)
-    error_message = "inference_api_type must be one of AzureOpenAI, AzureAI, OpenAI, OpenAIV1."
-  }
-}
-
 variable "features" {
   description = "Optional LLM APIs: unified_ai_api (+ product), ai_model_inference, openai_realtime; api_center_onboarding registers the LLM APIs in API Center."
   type = object({

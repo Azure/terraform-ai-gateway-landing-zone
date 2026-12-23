@@ -1,8 +1,7 @@
 # No Foundry accounts from this repository: every backend is declared here.
 foundry_backends = { enabled = false }
 
-inference_api_type = "OpenAIV1"
-features           = { api_center_onboarding = false }
+features = { api_center_onboarding = false }
 
 llm_backends = [
   # Existing Foundry / Azure OpenAI accounts; the existing APIM identity needs
