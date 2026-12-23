@@ -12,6 +12,11 @@ needed, use a federated credential or a certificate.
 
 Called by [stacks/identity](../../stacks/identity/gateway-app.tf); stacks/gateway-config finds the app by its deterministic display name.
 
+`public_client_redirect_uris` optionally registers loopback callbacks on the
+Mobile and desktop applications platform. For Claude Desktop use exactly
+`http://127.0.0.1/callback`; Entra permits a dynamic loopback port for this
+native-client redirect. It does not create a client secret or grant consent.
+
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
 

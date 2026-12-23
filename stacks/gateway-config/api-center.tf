@@ -1,6 +1,9 @@
 # Registers this stack's APIs in the API Center of stacks/platform.
 locals {
   api_center_targets = merge(
+    var.claude_desktop.enabled ? {
+      "claude-desktop-api" = { display_name = "Claude Desktop (Entra)", description = "Private native Anthropic Messages gateway", kind = "rest", path = "anthropic", environment = "api-dev" }
+    } : {},
     var.features.azure_ai_search ? {
       "azure-ai-search-index-api" = { display_name = "Azure AI Search Index API", description = "Azure AI Search index query API", kind = "rest", path = "search", environment = "api-dev" }
     } : {},

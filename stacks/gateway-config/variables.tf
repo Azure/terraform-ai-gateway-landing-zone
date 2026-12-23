@@ -22,6 +22,32 @@ variable "entra_auth" {
   nullable = false
 }
 
+variable "claude_desktop" {
+  description = "Opt-in native Anthropic Messages and Models APIs at /anthropic for Claude Desktop. Uses delegated Entra access_as_user tokens instead of subscription keys. allowed_models controls both discovery and inference authorization. discover_models defaults to true; false emits a pinned inferenceModels list for older clients. foundry_account_name omitted or \"\" = the primary Foundry account resolved by modules/naming (including foundry_primary_account_name). Set an explicit name for another account. The account and its Claude deployments must already exist."
+  type = object({
+    enabled              = optional(bool, false)
+    foundry_account_name = optional(string, "")
+    allowed_models       = optional(list(string), [])
+    requests_per_minute  = optional(number, 60)
+    discover_models      = optional(bool, true)
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = !var.claude_desktop.enabled || (var.entra_auth.enabled && (var.claude_desktop.foundry_account_name == "" || can(regex("^[A-Za-z0-9][A-Za-z0-9-]+$", var.claude_desktop.foundry_account_name))) && length(var.claude_desktop.allowed_models) > 0)
+    error_message = "claude_desktop needs entra_auth.enabled, at least one allowed model, and a valid Foundry account name override if supplied."
+  }
+  #validation {
+  #  condition     = alltrue([for m in var.claude_desktop.allowed_models : can(regex("^claude-[A-Za-z0-9._-]+$", m))])
+  #  error_message = "claude_desktop.allowed_models must contain full Claude deployment names, without aliases, whitespace or commas."
+  #}
+  validation {
+    condition     = var.claude_desktop.requests_per_minute >= 1 && floor(var.claude_desktop.requests_per_minute) == var.claude_desktop.requests_per_minute
+    error_message = "claude_desktop.requests_per_minute must be a positive whole number."
+  }
+}
+
 variable "features" {
   description = "Model-agnostic gateway capabilities owned by this stack."
   type = object({

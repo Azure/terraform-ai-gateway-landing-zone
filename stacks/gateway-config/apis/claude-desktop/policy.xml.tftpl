@@ -1,0 +1,151 @@
+<policies>
+    <inbound>
+        <base />
+        <validate-jwt header-name="Authorization" require-scheme="Bearer" require-expiration-time="true" require-signed-tokens="true" failed-validation-httpcode="401" failed-validation-error-message="A delegated gateway access token with access_as_user is required." output-token-variable-name="claudeUserToken">
+            <openid-config url="${openid_url}" />
+            <audiences><audience>${client_id}</audience></audiences>
+            <issuers><issuer>${issuer}</issuer></issuers>
+            <required-claims>
+                <claim name="scp" match="any" separator=" "><value>access_as_user</value></claim>
+            </required-claims>
+        </validate-jwt>
+        <set-variable name="claudeUserOid" value="@(((Jwt)context.Variables[&quot;claudeUserToken&quot;]).Claims.GetValueOrDefault(&quot;oid&quot;, &quot;&quot;))" />
+        <choose>
+            <when condition="@(string.IsNullOrEmpty((string)context.Variables[&quot;claudeUserOid&quot;]))">
+                <return-response>
+                    <set-status code="403" reason="Forbidden" />
+                    <set-header name="Content-Type" exists-action="override"><value>application/json</value></set-header>
+                    <set-body>{"type":"error","error":{"type":"permission_error","message":"An Entra user identity is required."}}</set-body>
+                </return-response>
+            </when>
+        </choose>
+        <rate-limit-by-key calls="${requests_per_minute}" renewal-period="60" counter-key="@(&quot;claude-desktop:&quot; + (string)context.Variables[&quot;claudeUserOid&quot;])" />
+        <choose>
+            <when condition="@(context.Operation.Id == &quot;list-models&quot;)">
+                <set-variable name="claudeModelsResponse" value="@{
+                    var models = JArray.Parse(Encoding.UTF8.GetString(Convert.FromBase64String(&quot;${models_catalog}&quot;)));
+                    var ids = models.Select(model => (string)model[&quot;id&quot;]).ToArray();
+                    var query = context.Request.Url.Query;
+                    string[] values;
+                    int limit = 20;
+                    string after = null;
+                    string before = null;
+                    string error = null;
+                    if (query.TryGetValue(&quot;limit&quot;, out values) &amp;&amp;
+                        (values.Length != 1 || !Regex.IsMatch(values[0], @&quot;\A[0-9]+\z&quot;) ||
+                         !int.TryParse(values[0], out limit) || limit &lt; 1 || limit > 1000))
+                    {
+                        error = &quot;limit must be a single integer between 1 and 1000.&quot;;
+                    }
+                    if (query.TryGetValue(&quot;after_id&quot;, out values))
+                    {
+                        if (values.Length != 1 || string.IsNullOrEmpty(values[0]))
+                        {
+                            error = &quot;after_id must be a single nonempty model ID.&quot;;
+                        }
+                        else { after = values[0]; }
+                    }
+                    if (query.TryGetValue(&quot;before_id&quot;, out values))
+                    {
+                        if (values.Length != 1 || string.IsNullOrEmpty(values[0]))
+                        {
+                            error = &quot;before_id must be a single nonempty model ID.&quot;;
+                        }
+                        else { before = values[0]; }
+                    }
+                    if (after != null &amp;&amp; before != null)
+                    {
+                        error = &quot;Use only one of after_id and before_id.&quot;;
+                    }
+                    if ((after != null &amp;&amp; Array.IndexOf(ids, after) &lt; 0) ||
+                        (before != null &amp;&amp; Array.IndexOf(ids, before) &lt; 0))
+                    {
+                        error = &quot;The pagination cursor is not an allowed model ID.&quot;;
+                    }
+                    if (error != null)
+                    {
+                        return new JObject(
+                            new JProperty(&quot;type&quot;, &quot;error&quot;),
+                            new JProperty(&quot;error&quot;, new JObject(
+                                new JProperty(&quot;type&quot;, &quot;invalid_request_error&quot;),
+                                new JProperty(&quot;message&quot;, error)))).ToString();
+                    }
+                    int start = after != null ? Array.IndexOf(ids, after) + 1 : 0;
+                    int end = before != null ? Array.IndexOf(ids, before) : models.Count;
+                    if (before != null) { start = Math.Max(0, end - limit); }
+                    else { end = Math.Min(end, start + limit); }
+                    var page = new JArray(models.Skip(start).Take(end - start));
+                    return new JObject(
+                        new JProperty(&quot;data&quot;, page),
+                        new JProperty(&quot;first_id&quot;, page.Count > 0 ? (string)page[0][&quot;id&quot;] : null),
+                        new JProperty(&quot;last_id&quot;, page.Count > 0 ? (string)page[page.Count - 1][&quot;id&quot;] : null),
+                        new JProperty(&quot;has_more&quot;, before != null ? start > 0 : end &lt; models.Count)).ToString();
+                }" />
+                <trace source="claude-desktop" severity="information">
+                    <message>Authenticated Claude model discovery request</message>
+                    <metadata name="request-id" value="@(context.RequestId.ToString())" />
+                </trace>
+                <return-response>
+                    <set-status code="@(JObject.Parse((string)context.Variables[&quot;claudeModelsResponse&quot;])[&quot;error&quot;] != null ? 400 : 200)" reason="@(JObject.Parse((string)context.Variables[&quot;claudeModelsResponse&quot;])[&quot;error&quot;] != null ? &quot;Bad Request&quot; : &quot;OK&quot;)" />
+                    <set-header name="Content-Type" exists-action="override"><value>application/json</value></set-header>
+                    <set-header name="Cache-Control" exists-action="override"><value>no-store</value></set-header>
+                    <set-body>@((string)context.Variables["claudeModelsResponse"])</set-body>
+                </return-response>
+            </when>
+        </choose>
+        <!-- Read the actual Anthropic body, never the OpenAI routing override x-ai-model. -->
+        <set-variable name="requestedModel" value="@(context.Request.Body.As&lt;JObject&gt;(preserveContent: true).Value&lt;string&gt;(&quot;model&quot;) ?? &quot;&quot;)" />
+        <choose>
+            <when condition="@(string.IsNullOrEmpty((string)context.Variables[&quot;requestedModel&quot;]))">
+                <return-response>
+                    <set-status code="400" reason="Bad Request" />
+                    <set-header name="Content-Type" exists-action="override"><value>application/json</value></set-header>
+                    <set-body>{"type":"error","error":{"type":"invalid_request_error","message":"The model field is required."}}</set-body>
+                </return-response>
+            </when>
+            <when condition="@(!&quot;${allowed_models}&quot;.Split(',').Contains((string)context.Variables[&quot;requestedModel&quot;]))">
+                <return-response>
+                    <set-status code="403" reason="Forbidden" />
+                    <set-header name="Content-Type" exists-action="override"><value>application/json</value></set-header>
+                    <set-body>{"type":"error","error":{"type":"permission_error","message":"This Claude deployment is not allowed."}}</set-body>
+                </return-response>
+            </when>
+        </choose>
+        <set-header name="api-key" exists-action="delete" />
+        <set-header name="x-api-key" exists-action="delete" />
+        <set-header name="Ocp-Apim-Subscription-Key" exists-action="delete" />
+        <set-header name="Authorization" exists-action="delete" />
+        <set-header name="anthropic-version" exists-action="skip"><value>2023-06-01</value></set-header>
+        <set-backend-service base-url="${backend_url}" />
+        <authentication-managed-identity resource="https://cognitiveservices.azure.com" client-id="${managed_identity_id}" output-token-variable-name="claudeBackendToken" ignore-error="false" />
+        <set-header name="Authorization" exists-action="override">
+            <value>@("Bearer " + (string)context.Variables["claudeBackendToken"])</value>
+        </set-header>
+        <trace source="claude-desktop" severity="information">
+            <message>Authenticated Claude inference request</message>
+            <metadata name="user-oid" value="@((string)context.Variables[&quot;claudeUserOid&quot;])" />
+            <metadata name="model" value="@((string)context.Variables[&quot;requestedModel&quot;])" />
+            <metadata name="request-id" value="@(context.RequestId.ToString())" />
+        </trace>
+    </inbound>
+    <backend>
+        <forward-request timeout="240" buffer-response="false" fail-on-error-status-code="false" />
+    </backend>
+    <outbound>
+        <base />
+        <trace source="claude-desktop" severity="information">
+            <message>Claude inference response headers received</message>
+            <metadata name="user-oid" value="@((string)context.Variables[&quot;claudeUserOid&quot;])" />
+            <metadata name="status-code" value="@(context.Response.StatusCode.ToString())" />
+            <metadata name="elapsed-ms" value="@(context.Elapsed.TotalMilliseconds.ToString())" />
+        </trace>
+    </outbound>
+    <on-error>
+        <base />
+        <trace source="claude-desktop" severity="error">
+            <message>@(context.LastError.Message)</message>
+            <metadata name="request-id" value="@(context.RequestId.ToString())" />
+            <metadata name="reason" value="@(context.LastError.Reason)" />
+        </trace>
+    </on-error>
+</policies>

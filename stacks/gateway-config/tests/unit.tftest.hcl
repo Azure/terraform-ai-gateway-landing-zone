@@ -134,6 +134,165 @@ run "explicit_entra_values_skip_the_lookup" {
   }
 }
 
+run "claude_native_gateway_preserves_streams_and_requires_delegated_auth" {
+  command = plan
+
+  variables {
+    entra_auth = { enabled = true }
+    claude_desktop = {
+      enabled              = true
+      foundry_account_name = "aif-claude"
+      allowed_models       = ["claude-sonnet-4-6"]
+      requests_per_minute  = 30
+    }
+  }
+
+  override_data {
+    target = data.azurerm_cognitive_account.claude[0]
+    values = { custom_subdomain_name = "aif-claude" }
+  }
+
+  assert {
+    condition     = data.azurerm_cognitive_account.claude[0].name == "aif-claude"
+    error_message = "An explicit Claude account name overrides the primary account's naming convention."
+  }
+
+  assert {
+    condition     = !local.first_wave["claude-desktop-api"].api.subscription_required && local.first_wave["claude-desktop-api"].api.path == "anthropic"
+    error_message = "Only the dedicated Claude route replaces subscription keys with enforced Entra authentication."
+  }
+  assert {
+    condition = (
+      strcontains(local.claude_policy, "<audience>00000000-0000-0000-0000-0000000000e1</audience>") &&
+      strcontains(local.claude_policy, "<issuer>https://login.microsoftonline.com/00000000-0000-0000-0000-000000000001/v2.0</issuer>") &&
+      strcontains(local.claude_policy, "<value>access_as_user</value>") &&
+      strcontains(local.claude_policy, "string.IsNullOrEmpty") &&
+      strcontains(local.claude_policy, "calls=\"30\"") &&
+      strcontains(local.claude_policy, "claude-desktop:")
+    )
+    error_message = "Reject wrong audiences/issuers, non-delegated callers and missing oid before per-user throttling."
+  }
+  assert {
+    condition = (
+      strcontains(local.claude_policy, "base-url=\"https://aif-claude.services.ai.azure.com/anthropic\"") &&
+      strcontains(local.claude_policy, "client-id=\"00000000-0000-0000-0000-0000000000c1\"") &&
+      strcontains(local.claude_policy, "output-token-variable-name=\"claudeBackendToken\"") &&
+      strcontains(local.claude_policy, "buffer-response=\"false\"") &&
+      !strcontains(local.claude_policy, "context.Response.Body") &&
+      !strcontains(local.claude_policy, "<retry")
+    )
+    error_message = "Use Foundry's native endpoint and APIM UAMI without parsing/buffering SSE or replaying inference."
+  }
+  assert {
+    condition = (
+      local.first_wave["claude-desktop-api"].app_insights_diagnostic.body_bytes == 0 &&
+      length(local.first_wave["claude-desktop-api"].app_insights_diagnostic.headers) == 0 &&
+      output.claude_desktop_configuration.inferenceGatewayOidc.bearerTokenType == "access_token" &&
+      strcontains(output.claude_desktop_configuration.inferenceGatewayOidc.scopes, "/access_as_user") &&
+      !contains(keys(output.claude_desktop_configuration), "inferenceModels")
+    )
+    error_message = "Do not log credentials or prompts; Desktop requests delegated access tokens and discovers models by default."
+  }
+}
+
+run "claude_gateway_discovers_only_allowed_models" {
+  command = plan
+
+  variables {
+    entra_auth = { enabled = true }
+    claude_desktop = {
+      enabled        = true
+      allowed_models = ["claude-haiku-5-5", "claude-sonnet-4-6", "claude-haiku-5-5"]
+    }
+  }
+
+  assert {
+    condition = (
+      [for model in local.claude_models : model.id] == ["claude-haiku-5-5", "claude-sonnet-4-6"] &&
+      alltrue([for model in local.claude_models : model.type == "model" && model.created_at == "1970-01-01T00:00:00Z"]) &&
+      strcontains(local.claude_policy, base64encode(jsonencode(local.claude_models))) &&
+      jsondecode(local.first_wave["claude-desktop-api"].api.spec.value).paths["/v1/models"].get.operationId == "list-models"
+    )
+    error_message = "Publish an XML-safe, deduplicated model catalog from the inference allowlist in configuration order."
+  }
+}
+
+run "claude_gateway_can_emit_pinned_models" {
+  command = plan
+
+  variables {
+    entra_auth = { enabled = true }
+    claude_desktop = {
+      enabled         = true
+      allowed_models  = ["claude-haiku-5-5"]
+      discover_models = false
+    }
+  }
+
+  assert {
+    condition     = output.claude_desktop_configuration.inferenceModels == tolist(["claude-haiku-5-5"])
+    error_message = "Explicitly disabling client discovery preserves a pinned model list for older clients."
+  }
+}
+
+run "claude_gateway_defaults_to_generated_primary_account" {
+  command = plan
+
+  variables {
+    entra_auth     = { enabled = true }
+    claude_desktop = { enabled = true, allowed_models = ["claude-sonnet-4-6"] }
+  }
+
+  assert {
+    condition = (
+      data.azurerm_cognitive_account.claude[0].name == "aif-aigw-dev-${module.naming.seed}-0" &&
+      data.azurerm_cognitive_account.claude[0].name == data.azurerm_cognitive_account.primary[0].name
+    )
+    error_message = "Omitting the Claude account name must reuse platform's generated primary account name."
+  }
+}
+
+run "claude_gateway_defaults_to_overridden_primary_account" {
+  command = plan
+
+  variables {
+    entra_auth                   = { enabled = true }
+    foundry_primary_account_name = "aif-custom-primary"
+    claude_desktop               = { enabled = true, foundry_account_name = "", allowed_models = ["claude-sonnet-4-6"] }
+  }
+
+  assert {
+    condition     = data.azurerm_cognitive_account.claude[0].name == "aif-custom-primary"
+    error_message = "An empty Claude account name must honor the primary Foundry account override."
+  }
+}
+
+run "claude_gateway_rejects_invalid_account_override" {
+  command = plan
+  variables {
+    entra_auth     = { enabled = true }
+    claude_desktop = { enabled = true, foundry_account_name = "invalid account", allowed_models = ["claude-sonnet-4-6"] }
+  }
+  expect_failures = [var.claude_desktop]
+}
+
+run "claude_gateway_rejects_missing_entra_configuration" {
+  command = plan
+  variables {
+    claude_desktop = { enabled = true, foundry_account_name = "aif-claude", allowed_models = ["claude-sonnet-4-6"] }
+  }
+  expect_failures = [var.claude_desktop]
+}
+
+run "claude_gateway_rejects_empty_model_allowlist" {
+  command = plan
+  variables {
+    entra_auth     = { enabled = true }
+    claude_desktop = { enabled = true, foundry_account_name = "aif-claude" }
+  }
+  expect_failures = [var.claude_desktop]
+}
+
 run "service_apis" {
   command = plan
 

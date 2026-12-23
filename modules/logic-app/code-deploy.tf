@@ -12,9 +12,9 @@
 # Mirrors: `azd deploy usageProcessingLogicApp` in ai-hub-gateway-*/azure.yaml
 #
 # Packages src/usage-ingestion-logicapp/ (host.json, connections.json,
-# 4 workflow.json files) and pushes it to the Logic App Standard site via
-# `az logicapp deployment source config-zip`. Control-plane deploy — works
-# behind the private-endpoint / ILB topology (Kudu is unreachable on V2).
+# workflow.json files) and publishes it using the selected deployment method.
+# `az functionapp deployment source config-zip` uploads to SCM/Kudu; it does
+# not bypass private-endpoint DNS or inbound network restrictions.
 #
 # See LOGIC_APP_CODE_PORT.md for the full design rationale.
 # =============================================================================
@@ -124,7 +124,7 @@ resource "null_resource" "publish_workflows" {
       fi
 
       # Logic App Standard runs on the Functions host, so the Functions
-      # zip-deploy command is the supported control-plane path. No extension
+      # zip-deploy command uploads to SCM/Kudu. No extension
       # install needed (ships in core az CLI).
       echo "[INFO] Publishing Logic App workflow code"
       echo "       site: ${local.logic_app_name}"

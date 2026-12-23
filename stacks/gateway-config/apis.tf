@@ -46,6 +46,25 @@ locals {
   } : null
 
   first_wave_raw = merge(
+    var.claude_desktop.enabled ? {
+      "claude-desktop-api" = {
+        api = {
+          name                  = "claude-desktop-api"
+          display_name          = "Claude Desktop (Entra)"
+          description           = "Native Anthropic Messages API and authorized model discovery; delegated Entra access_as_user token required."
+          path                  = "anthropic"
+          subscription_required = false
+          spec                  = { format = "openapi+json", value = file("${local.apis_dir}/claude-desktop/openapi.json") }
+          policy_xml            = local.claude_policy
+        }
+        app_insights_diagnostic = {
+          logger_id  = local.app_insights_logger_id
+          verbosity  = "information"
+          body_bytes = 0
+          headers    = []
+        }
+      }
+    } : {},
     var.features.azure_ai_search ? {
       "azure-ai-search-index-api" = {
         api = {

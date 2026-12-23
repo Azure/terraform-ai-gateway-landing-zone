@@ -29,6 +29,13 @@ variables {
   subscription_id = "00000000-0000-0000-0000-000000000002"
 }
 
+run "native_client_redirect_is_passed_to_the_gateway_app" {
+  command = plan
+  variables {
+    public_client_redirect_uris = ["http://127.0.0.1/callback"]
+  }
+}
+
 run "app_follows_naming_contract_and_has_no_secret" {
   command = plan
 

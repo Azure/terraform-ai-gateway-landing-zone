@@ -71,3 +71,4 @@ Thumbs.db
 
 # Local working notes (not part of the repository)
 gitignore
+temp/*

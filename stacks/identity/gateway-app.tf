@@ -3,6 +3,7 @@
 module "gateway_app" {
   source = "../../modules/gateway-entra-app"
 
-  display_name = local.names.gateway_app
-  owners       = var.owners
+  display_name                = local.names.gateway_app
+  owners                      = var.owners
+  public_client_redirect_uris = var.public_client_redirect_uris
 }

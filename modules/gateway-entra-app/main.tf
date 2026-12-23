@@ -34,6 +34,13 @@ resource "azuread_application" "gateway" {
   sign_in_audience               = "AzureADMyOrg"
   fallback_public_client_enabled = true
 
+  dynamic "public_client" {
+    for_each = length(var.public_client_redirect_uris) > 0 ? [var.public_client_redirect_uris] : []
+    content {
+      redirect_uris = public_client.value
+    }
+  }
+
   api {
     requested_access_token_version = 2
 

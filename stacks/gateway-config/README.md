@@ -1,5 +1,82 @@
 # gateway-config
 
+## Claude Desktop (private native Messages API)
+
+`claude_desktop.enabled = true` adds `/anthropic/v1/messages` and
+`/anthropic/v1/models`, separate from
+the subscription-key LLM routes. It requires `entra_auth.enabled` and explicit
+`allowed_models`. Omit `claude_desktop.foundry_account_name` (or set it to `""`)
+to reuse the primary Foundry account: `modules/naming` generates
+`aif-<workload>-<environment>-<seed>-0`, honoring `foundry_primary_account_name`
+when set. An explicit `claude_desktop.foundry_account_name` still selects a
+different existing account. The account must expose the native
+Anthropic endpoint and grant the APIM user-assigned identity Cognitive Services
+User (platform's Foundry module already grants it).
+
+The route requires a tenant-issued v2 delegated access token for the gateway
+app, `access_as_user` scope and a nonempty `oid`. No
+subscription key is required or accepted as a substitute. Its per-user request
+limit defaults to 60/minute; it does not implement a per-user token budget.
+Other APIs keep their existing authentication.
+
+Messages, tools, `cache_control`, `anthropic-beta`, provider errors and usage
+fields pass through unchanged. Responses are not parsed or buffered, preserving
+SSE including keep-alive events. App Insights traces record user object ID,
+model, request ID, status and elapsed time to response headers, not prompts,
+credentials or streaming token totals. This native route does **not** apply the
+OpenAI-specific PII/content-safety/usage-event fragments. Foundry's model safety
+policy still applies; review organizational requirements before enabling it.
+
+Identity's `public_client_redirect_uris` must include
+`http://127.0.0.1/callback`. Grant the intended users/groups the `Model.Invoke`
+enterprise-application role if required by your approved authorization policy,
+and consent to the delegated scope. The current native policy checks the scope,
+not the role; discovery preserves those checks. The
+`claude_desktop_configuration` output supplies secret-free client settings.
+Clients need private DNS and HTTPS routing to APIM.
+
+### Model discovery
+
+Authenticated `GET /anthropic/v1/models` returns an Anthropic-style catalog
+generated from `claude_desktop.allowed_models`. The same allowlist authorizes
+Messages requests. Duplicate IDs are removed from discovery, preserving
+configuration order. `display_name` is the deployment ID; `created_at` is the
+Unix epoch because the release date is unknown. This is a gateway catalog, not
+a live inventory: manually deploying a model to Foundry still requires updating
+the allowlist and applying gateway-config.
+
+The endpoint supports `limit` (default 20, range 1-1000), `after_id` and
+`before_id`. Only one cursor may be supplied. Forward pages follow the given
+cursor; backward pages contain the nearest entries before it. Responses include
+`data`, `first_id`, `last_id` and `has_more`; empty pages have null IDs. Invalid,
+duplicate or unknown pagination values return HTTP 400. Discovery uses the
+same authentication and per-user rate limit as Messages but never reads a
+request body, obtains a backend token or calls Foundry.
+
+By default, the Desktop output omits `inferenceModels` so clients discover the
+catalog. Remove any existing managed/local model pin on the actual client
+machine and restart Desktop. To retain a pinned list for older clients, set
+`claude_desktop.discover_models = false`; this only changes the Desktop output,
+not endpoint availability or the inference allowlist.
+
+Local checks (no Azure requests):
+
+```powershell
+terraform -chdir=stacks/gateway-config test -filter=tests/unit.tftest.hcl
+python -m unittest discover -s scripts/tests -p test_claude_gateway.py
+.\scripts\tests\test_claude_discovery.ps1 -NewtonsoftJsonPath 'C:\path\to\Newtonsoft.Json.dll'
+```
+
+The PowerShell test compiles and executes the actual discovery C# expressions
+with a local Newtonsoft.Json assembly, checking page boundaries and explicit
+HTTP 400 errors. Live JWT rejection, APIM policy validation, streaming, and
+Desktop discovery still need validation after deployment.
+
+See the [prod deployment instructions](../../environments/prod/README.md#claude-desktop-on-the-private-gateway).
+The public [sample](https://github.com/natesanshreyas/azure-claude-gateway)
+informs the architecture; this policy is implemented independently for the
+existing private topology and [Claude Desktop gateway contract](https://claude.com/docs/third-party/claude-desktop/gateway).
+
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
 

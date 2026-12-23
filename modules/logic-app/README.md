@@ -17,6 +17,39 @@ The `hosting` output summarises the result: `model`, `keyless_storage`, `deploym
 
 Called by [stacks/platform](../../stacks/platform/usage-pipeline.tf); the caller passes the providers in.
 
+## ZIP deployment returns HTTP 403
+
+`az functionapp deployment source config-zip` uploads to SCM/Kudu, not solely
+through Azure Resource Manager. A successful Terraform apply of the site or
+an `az login` does not prove that the deployment endpoint is reachable.
+
+With public network access disabled, run the deployment from a connected
+network whose DNS resolves `<app>.scm.azurewebsites.net` to the approved
+private endpoint's IP. The `privatelink.azurewebsites.net` private zone must
+contain both `<app>` and `<app>.scm` A records and be linked to the runner's
+VNet, or be reachable through the runner's configured private DNS resolver.
+Custom/on-premises DNS needs forwarding through an Azure DNS Private Resolver
+or an appropriately configured DNS server in Azure.
+
+Check the hostname from the same machine that runs Terraform. Public DNS can
+return a public IP even when the private endpoint and its zone records exist;
+that public endpoint returns 403 when public access is disabled. Compare:
+
+```bash
+nslookup <app>.scm.azurewebsites.net
+curl --noproxy '*' --connect-timeout 10 -I https://<app>.scm.azurewebsites.net/
+curl --noproxy '*' --connect-timeout 10 \
+  --resolve <app>.scm.azurewebsites.net:443:<private-endpoint-ip> \
+  -I https://<app>.scm.azurewebsites.net/
+```
+
+An unauthenticated 401 on the private IP confirms endpoint reachability, not
+deployment authorization. If only the `--resolve` request reaches SCM, fix the
+runner's DNS; `--resolve` affects that curl request only, not Azure CLI. Do not
+enable public access or basic publishing credentials to work around DNS.
+Once DNS is corrected, rerun the normal plan/apply against the existing state;
+do not delete state or recreate the app just to retry the failed provisioner.
+
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
 

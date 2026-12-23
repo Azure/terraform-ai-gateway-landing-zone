@@ -1,5 +1,11 @@
 # identity
 
+For Claude Desktop's browser PKCE sign-in, set
+`public_client_redirect_uris = ["http://127.0.0.1/callback"]`. The URIs are
+registered on the native public-client platform, not the web platform.
+This does not create secrets, grant consent, or assign users the `Model.Invoke`
+role; complete those authorization steps through the approved Entra process.
+
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
 

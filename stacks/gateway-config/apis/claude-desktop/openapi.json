@@ -1,0 +1,105 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Claude Desktop Messages Gateway",
+    "version": "1.0.0",
+    "description": "Native Anthropic Messages requests and gateway-authorized model discovery. Entra authentication is enforced by the API policy."
+  },
+  "paths": {
+    "/v1/models": {
+      "get": {
+        "operationId": "list-models",
+        "summary": "List Claude deployments allowed by this gateway",
+        "description": "Returns the configured model allowlist in configuration order, without calling Foundry. Release dates are unknown and represented by the Unix epoch. Use only one pagination cursor.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 20 }
+          },
+          {
+            "name": "after_id",
+            "in": "query",
+            "schema": { "type": "string", "minLength": 1 }
+          },
+          {
+            "name": "before_id",
+            "in": "query",
+            "schema": { "type": "string", "minLength": 1 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of gateway-authorized Claude deployments.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "first_id", "last_id", "has_more"],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["id", "type", "display_name", "created_at"],
+                        "properties": {
+                          "id": { "type": "string" },
+                          "type": { "type": "string", "enum": ["model"] },
+                          "display_name": { "type": "string" },
+                          "created_at": { "type": "string", "format": "date-time" }
+                        }
+                      }
+                    },
+                    "first_id": { "type": "string", "nullable": true },
+                    "last_id": { "type": "string", "nullable": true },
+                    "has_more": { "type": "boolean" }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid limit, duplicate parameters, conflicting cursors or unknown cursor." },
+          "401": { "description": "Missing or invalid delegated Entra token." },
+          "403": { "description": "Missing Entra user identity." },
+          "429": { "description": "Shared per-user request rate limit exceeded." }
+        }
+      }
+    },
+    "/v1/messages": {
+      "post": {
+        "operationId": "create-message",
+        "summary": "Create a Claude message",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["model", "max_tokens", "messages"],
+                "properties": {
+                  "model": { "type": "string" },
+                  "max_tokens": { "type": "integer", "minimum": 1 },
+                  "messages": { "type": "array", "items": { "type": "object" } },
+                  "stream": { "type": "boolean" }
+                },
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Anthropic message JSON or unbuffered server-sent events.",
+            "content": {
+              "application/json": { "schema": { "type": "object" } },
+              "text/event-stream": { "schema": { "type": "string" } }
+            }
+          },
+          "401": { "description": "Missing or invalid delegated Entra token." },
+          "403": { "description": "Missing Entra user identity or model not allowed." },
+          "429": { "description": "Per-user request rate limit exceeded." }
+        }
+      }
+    }
+  }
+}

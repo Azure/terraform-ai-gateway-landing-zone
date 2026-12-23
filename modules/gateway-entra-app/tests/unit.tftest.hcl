@@ -38,6 +38,7 @@ run "the_gateway_app_defines_the_invoke_roles" {
       "MCP.Invoke"   = "00000000-0000-0000-0000-000000000004"
       "Agent.Invoke" = "00000000-0000-0000-0000-000000000005"
     }
+
     error_message = "Model.Invoke, MCP.Invoke and Agent.Invoke on the IDs of the roles they replace; no Task.ReadWrite."
   }
   assert {
@@ -48,5 +49,16 @@ run "the_gateway_app_defines_the_invoke_roles" {
   assert {
     condition     = length(azuread_application.gateway.api[0].oauth2_permission_scope) == 1 && one(azuread_application.gateway.api[0].oauth2_permission_scope).value == "access_as_user"
     error_message = "The delegated scope access_as_user stays."
+  }
+}
+
+run "claude_desktop_uses_a_native_loopback_redirect_without_a_secret" {
+  command = plan
+  variables {
+    public_client_redirect_uris = ["http://127.0.0.1/callback"]
+  }
+  assert {
+    condition     = toset(azuread_application.gateway.public_client[0].redirect_uris) == toset(["http://127.0.0.1/callback"])
+    error_message = "Claude Desktop's dynamic-port PKCE callback must be registered under the native public-client platform."
   }
 }

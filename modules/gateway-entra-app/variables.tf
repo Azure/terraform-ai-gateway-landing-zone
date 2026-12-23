@@ -8,3 +8,10 @@ variable "owners" {
   type        = set(string)
   default     = []
 }
+
+variable "public_client_redirect_uris" {
+  description = "Loopback redirect URIs for approved native clients (Claude Desktop: http://127.0.0.1/callback). No client secret is created."
+  type        = set(string)
+  default     = []
+  nullable    = false
+}
