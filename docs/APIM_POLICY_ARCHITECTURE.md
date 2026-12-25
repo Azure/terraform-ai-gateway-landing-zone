@@ -404,7 +404,7 @@ several APIs live in
 |---|---|---|
 | `deployments` (GET `/deployments`) | `universal-llm-api` | [universal-llm-api-deployments-policy.xml](../stacks/llm-backend-onboarding/apis/shared/universal-llm-api-deployments-policy.xml) |
 | `deployment-by-name` (GET `/deployments/{id}`) | `universal-llm-api` | [universal-llm-api-deployment-by-name-policy.xml](../stacks/llm-backend-onboarding/apis/shared/universal-llm-api-deployment-by-name-policy.xml) |
-| `listModels` / `retrieveModel` (only when `inference_api_type = "OpenAIV1"`) | `universal-llm-api` | Same two files as above |
+| `listModels` / `retrieveModel` | `universal-llm-api` | Same two files as above |
 | `deployments` (GET `/deployments`) | `azure-openai-api` | [universal-llm-api-deployments-policy.xml](../stacks/llm-backend-onboarding/apis/shared/universal-llm-api-deployments-policy.xml) |
 | `deployment-by-name` (GET `/deployments/{id}/info`) | `azure-openai-api` | [universal-llm-api-deployment-by-name-policy.xml](../stacks/llm-backend-onboarding/apis/shared/universal-llm-api-deployment-by-name-policy.xml) |
 | `deployments` + `deployment-by-name` (unified-AI, via azapi) | `unified-ai-api` | [unified-ai-api-deployments-policy.xml](../stacks/llm-backend-onboarding/apis/unified-ai-api/unified-ai-api-deployments-policy.xml), [unified-ai-api-deployment-by-name-policy.xml](../stacks/llm-backend-onboarding/apis/unified-ai-api/unified-ai-api-deployment-by-name-policy.xml) |

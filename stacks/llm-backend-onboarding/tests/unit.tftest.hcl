@@ -415,18 +415,18 @@ run "universal_llm_api_is_imported_after_the_azure_openai_api" {
   }
 }
 
-# The OpenAIV1 Universal LLM spec is upstream's v2 YAML (all OpenAI v1 operations), imported without its
+# The Universal LLM spec is upstream's v2 YAML (all OpenAI v1 operations), imported without its
 # `servers` entry: a sample APIM URL that would otherwise become the API's service URL.
 run "universal_llm_api_v2_spec" {
   command = plan
 
-  variables {
-    inference_api_type = "OpenAIV1"
-  }
-
   assert {
-    condition     = endswith(local.universal_llm_spec_path, "Universal LLM API v2.openapi.yaml") && !can(jsondecode(local.universal_llm_spec).servers)
-    error_message = "OpenAIV1 imports the v2 spec, without servers (no service URL)."
+    condition     = local.llm_apis["universal-llm-api"].api.path == "models"
+    error_message = "The Universal LLM API must be published on /models (/openai is the Azure OpenAI API)."
+  }
+  assert {
+    condition     = !can(jsondecode(local.universal_llm_spec).servers)
+    error_message = "The Universal LLM API imports the v2 spec, without servers (no service URL)."
   }
   assert {
     condition     = jsondecode(local.universal_llm_spec).info.title == "Universal LLM API" && !can(jsondecode(local.universal_llm_spec).info.license)
@@ -447,7 +447,7 @@ run "universal_llm_api_v2_spec" {
 
 # The Test tab of the Azure OpenAI API pre-fills the example body of the operation. GPT-5 and o-series
 # models reject max_tokens (400 unsupported_parameter: use max_completion_tokens), so the chat example
-# sends max_completion_tokens. The Universal LLM API imports this spec when inference_api_type is AzureOpenAI.
+# sends max_completion_tokens.
 run "azure_openai_chat_example_uses_max_completion_tokens" {
   command = plan
 
