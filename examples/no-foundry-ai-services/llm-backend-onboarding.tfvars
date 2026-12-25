@@ -1,7 +1,6 @@
 # No Foundry accounts to derive backends from: every backend is listed here.
 foundry_backends = { enabled = false }
 
-inference_api_type = "OpenAIV1"
 features = {
   unified_ai_api        = false
   api_center_onboarding = true

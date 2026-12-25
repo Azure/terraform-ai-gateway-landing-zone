@@ -1,5 +1,3 @@
-inference_api_type = "OpenAIV1"
-
 features = {
   unified_ai_api        = true
   ai_model_inference    = true

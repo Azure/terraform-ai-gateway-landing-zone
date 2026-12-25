@@ -415,18 +415,18 @@ run "universal_llm_api_is_imported_after_the_azure_openai_api" {
   }
 }
 
-# The OpenAIV1 Universal LLM spec is upstream's v2 YAML (all OpenAI v1 operations), imported without its
+# The Universal LLM spec is upstream's v2 YAML (all OpenAI v1 operations), imported without its
 # `servers` entry: a sample APIM URL that would otherwise become the API's service URL.
 run "universal_llm_api_v2_spec" {
   command = plan
 
-  variables {
-    inference_api_type = "OpenAIV1"
-  }
-
   assert {
-    condition     = endswith(local.universal_llm_spec_path, "Universal LLM API v2.openapi.yaml") && !can(jsondecode(local.universal_llm_spec).servers)
-    error_message = "OpenAIV1 imports the v2 spec, without servers (no service URL)."
+    condition     = local.llm_apis["universal-llm-api"].api.path == "models"
+    error_message = "The Universal LLM API must be published on /models (/openai is the Azure OpenAI API)."
+  }
+  assert {
+    condition     = !can(jsondecode(local.universal_llm_spec).servers)
+    error_message = "The Universal LLM API imports the v2 spec, without servers (no service URL)."
   }
   assert {
     condition     = jsondecode(local.universal_llm_spec).info.title == "Universal LLM API" && !can(jsondecode(local.universal_llm_spec).info.license)
@@ -447,7 +447,7 @@ run "universal_llm_api_v2_spec" {
 
 # The Test tab of the Azure OpenAI API pre-fills the example body of the operation. GPT-5 and o-series
 # models reject max_tokens (400 unsupported_parameter: use max_completion_tokens), so the chat example
-# sends max_completion_tokens. The Universal LLM API imports this spec when inference_api_type is AzureOpenAI.
+# sends max_completion_tokens.
 run "azure_openai_chat_example_uses_max_completion_tokens" {
   command = plan
 
@@ -532,5 +532,94 @@ run "model_apis_ask_for_gzip_and_trace_the_usage_detail" {
       can(regex("(?s)<include-fragment fragment-id=\"strip-backend-headers\" />.*<include-fragment fragment-id=\"aifinops-request-detail\" />.*<outbound>\\s*<base />.*<include-fragment fragment-id=\"aifinops-usage-detail\" />", file("${path.module}/apis/${f}")))
     ])
     error_message = "Both model APIs include the request part after strip-backend-headers and the usage part in the outbound section."
+  }
+}
+
+# Prompts and answers are logged by default; each side can be turned off without losing the token counts.
+run "prompts_and_answers_are_logged_by_default" {
+  command = plan
+
+  assert {
+    condition = alltrue([for a in local.llm_apis :
+      jsonencode(a.azure_monitor_diagnostic.properties.largeLanguageModel) == jsonencode({
+        logs      = "enabled"
+        requests  = { messages = "all", maxSizeInBytes = 262144 }
+        responses = { messages = "all", maxSizeInBytes = 262144 }
+      })
+      if a.azure_monitor_diagnostic != null
+    ])
+    error_message = "Without llm_message_logging the diagnostic stays as it was: full prompts and answers."
+  }
+}
+
+run "message_logging_can_be_turned_off" {
+  command = plan
+
+  variables {
+    features            = { unified_ai_api = true }
+    llm_message_logging = { prompts = false, completions = false }
+  }
+
+  assert {
+    condition     = local.llm_apis["unified-ai-api"].azure_monitor_diagnostic != null
+    error_message = "The Unified AI API (the coding agents' surface) is covered by the setting."
+  }
+  assert {
+    condition = alltrue([for a in local.llm_apis :
+      jsonencode(a.azure_monitor_diagnostic.properties.largeLanguageModel) == jsonencode({ logs = "enabled", requests = null, responses = null })
+      if a.azure_monitor_diagnostic != null
+    ])
+    error_message = "No message text is logged (explicit null: azapi ignores a missing property); the LLM log (token counts) stays on for the usage reports."
+  }
+}
+
+run "one_side_of_message_logging" {
+  command = plan
+
+  variables {
+    llm_message_logging = { prompts = false, max_size_bytes = 1024 }
+  }
+
+  assert {
+    condition = alltrue([for a in local.llm_apis :
+      jsonencode(a.azure_monitor_diagnostic.properties.largeLanguageModel) == jsonencode({ logs = "enabled", requests = null, responses = { messages = "all", maxSizeInBytes = 1024 } })
+      if a.azure_monitor_diagnostic != null
+    ])
+    error_message = "Only the answers are logged, cut at max_size_bytes."
+  }
+}
+
+run "message_size_above_the_apim_limit_is_rejected" {
+  command = plan
+
+  variables {
+    llm_message_logging = { max_size_bytes = 262145 }
+  }
+
+  expect_failures = [var.llm_message_logging]
+}
+
+# Streams reach the client event by event, and the three fragments that set the body's model share one
+# implementation: it edits the original text, so a client's conversation isn't reformatted.
+run "claude_surface_streams_and_keeps_the_clients_body" {
+  command = plan
+
+  variables {
+    features = { unified_ai_api = true }
+  }
+
+  assert {
+    condition     = can(regex("<forward-request [^\n]*buffer-response=\"false\"", local.llm_apis["unified-ai-api"].api.policy_xml))
+    error_message = "The Unified AI API must not buffer server-sent events."
+  }
+  assert {
+    condition = length(distinct([
+      for f in [
+        "${path.module}/fragments/frag-set-target-backend-pool.xml",
+        "${path.module}/fragments/frag-path-builder.xml",
+        "${path.module}/../../modules/llm-routing/templates/frag-resolve-model-alias.xml",
+      ] : replace(regex("(?s)// Sets the top-level \"model\".*?return body\\.ToString\\(\\);", file(f)), "/\\s*if \\(body\\[\"model\"\\] == null\\) [^\n]*/", "")
+    ])) == 1
+    error_message = "The body rewrite of set-target-backend-pool, path-builder and resolve-model-alias must stay the same (path-builder alone adds a missing model)."
   }
 }

@@ -72,22 +72,46 @@
                 <!-- Anthropic native Messages API: /claude/* → /v1/messages (model stays in body) -->
                 <when condition="@(context.Variables.GetValueOrDefault<string>("api-type", "").Equals("claude-native", StringComparison.OrdinalIgnoreCase))">
                     <set-variable name="finalPath" value="/v1/messages" />
-                    <!-- Ensure model field is present in body (Anthropic Messages requires it) -->
+                    <!-- Ensure the body holds the checked model (Anthropic Messages requires the field; it can
+                         come from the x-ai-model header) and leave the rest of the text as the client sent it -->
                     <set-body>@{
-                        var body = context.Request.Body.As<string>();
-                        if (!String.IsNullOrEmpty(body)) {
-                            try {
-                                var parsedBody = JObject.Parse(body);
-                                var modelId = context.Variables.GetValueOrDefault<string>("requestedModel", String.Empty);
-                                if (parsedBody["model"] == null || String.IsNullOrEmpty(parsedBody["model"].ToString())) {
-                                    parsedBody["model"] = modelId;
-                                }
-                                return parsedBody.ToString();
-                            } catch {
-                                return body;
-                            }
+                        // Sets the top-level "model" in the original text. Writing the parsed JSON back would change the
+                        // client's content (Json.NET reformats dates and numbers), and Claude can reject a conversation whose
+                        // earlier turns changed (its thinking blocks are bound to them).
+                        var bodyText = context.Request.Body.As<string>(preserveContent: true);
+                        if (string.IsNullOrEmpty(bodyText)) { return bodyText; }
+                        JObject body;
+                        try { body = JObject.Parse(bodyText); } catch { return bodyText; }
+                        var model = (string)context.Variables["requestedModel"];
+                        int depth = 0, from = 0, to = 0, matches = 0;
+                        for (int i = 0; i < bodyText.Length; i++)
+                        {
+                            var c = bodyText[i];
+                            if (c == '{' || c == '[') { depth++; continue; }
+                            if (c == '}' || c == ']') { depth--; continue; }
+                            if (c != '"') { continue; }
+                            int start = i++;
+                            while (i < bodyText.Length && bodyText[i] != '"') { i += bodyText[i] == '\\' ? 2 : 1; }
+                            if (depth != 1) { continue; }
+                            // A top-level string followed by a colon is a property name.
+                            int next = i + 1;
+                            while (next < bodyText.Length && char.IsWhiteSpace(bodyText[next])) { next++; }
+                            if (next >= bodyText.Length || bodyText[next] != ':') { continue; }
+                            var name = bodyText.Substring(start + 1, i - start - 1);
+                            if (name.IndexOf('\\') >= 0) { matches = 2; break; }
+                            if (name != "model") { continue; }
+                            from = next + 1;
+                            while (from < bodyText.Length && char.IsWhiteSpace(bodyText[from])) { from++; }
+                            if (from >= bodyText.Length || bodyText[from] != '"') { matches = 2; break; }
+                            to = from + 1;
+                            while (to < bodyText.Length && bodyText[to] != '"') { to += bodyText[to] == '\\' ? 2 : 1; }
+                            matches++;
                         }
-                        return body;
+                        if (matches == 1) { return bodyText.Substring(0, from) + JsonConvert.SerializeObject(model) + bodyText.Substring(to + 1); }
+                        // No plain "model" property or several of them (the backend could read
+                        // another one than the gateway checked): write normalised JSON.
+                        body["model"] = model;
+                        return body.ToString();
                     }</set-body>
                 </when>
                 <!-- Responses and Inference APIs -->

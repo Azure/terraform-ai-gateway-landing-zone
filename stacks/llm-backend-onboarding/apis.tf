@@ -4,23 +4,17 @@
 locals {
   apis_dir = "${path.module}/apis"
 
-  # Universal LLM API flavour.
-  universal_llm_api_path = lookup({ AzureOpenAI = "openai", AzureAI = "inference", OpenAI = "openai", OpenAIV1 = "models" }, var.inference_api_type, "models")
-  universal_llm_spec_path = lookup({
-    AzureOpenAI = "${local.apis_dir}/azure-openai-api/AIFoundryOpenAI.json"
-    AzureAI     = "${local.apis_dir}/universal-llm-api/AIFoundryAzureAI.json"
-    OpenAI      = "${local.apis_dir}/universal-llm-api/AIFoundryAzureAI.json"
-    OpenAIV1    = "${local.apis_dir}/universal-llm-api/Universal LLM API v2.openapi.yaml"
-  }, var.inference_api_type, "${local.apis_dir}/universal-llm-api/PassThrough.json")
+  # The Universal LLM API is always the OpenAI v1 contract on /models.
+  universal_llm_api_path     = "models"
   universal_llm_display_name = "Universal LLM API"
   universal_llm_description  = "Universal LLM API to route requests to different LLM providers including Azure OpenAI, AI Foundry and 3rd party models."
-  # The OpenAIV1 spec is upstream's YAML, kept verbatim and imported as JSON (as upstream does), with:
+  # The spec is upstream's YAML, kept verbatim and imported as JSON (as upstream does), with:
   # - no `servers`: it is a sample APIM URL that would become the API's service URL, so a request
   #   no policy routes would go there with the caller's key;
   # - `info` matching the API's name and description (APIM sets them, and the license, from the
   #   spec on import; otherwise the next plan wants to change them back).
-  universal_llm_spec_doc = endswith(local.universal_llm_spec_path, ".yaml") ? yamldecode(file(local.universal_llm_spec_path)) : null
-  universal_llm_spec = local.universal_llm_spec_doc == null ? file(local.universal_llm_spec_path) : jsonencode(merge(
+  universal_llm_spec_doc = yamldecode(file("${local.apis_dir}/universal-llm-api/Universal LLM API v2.openapi.yaml"))
+  universal_llm_spec = jsonencode(merge(
     { for k, v in local.universal_llm_spec_doc : k => v if k != "servers" },
     { info = { title = local.universal_llm_display_name, description = local.universal_llm_description, version = local.universal_llm_spec_doc.info.version } },
   ))
@@ -60,10 +54,13 @@ locals {
       sampling    = { samplingType = "fixed", percentage = 100 }
       frontend    = local.azure_monitor_frontend
       backend     = local.azure_monitor_no_body
+      # Token counts are always logged (usage reports read them); the message text per llm_message_logging.
+      # null, not left out: azapi plans no change for a property that is only missing from the body, so
+      # turning the setting off would never reach an existing gateway.
       largeLanguageModel = {
         logs      = "enabled"
-        requests  = { messages = "all", maxSizeInBytes = 262144 }
-        responses = { messages = "all", maxSizeInBytes = 262144 }
+        requests  = var.llm_message_logging.prompts ? { messages = "all", maxSizeInBytes = var.llm_message_logging.max_size_bytes } : null
+        responses = var.llm_message_logging.completions ? { messages = "all", maxSizeInBytes = var.llm_message_logging.max_size_bytes } : null
       }
     }
   }
@@ -88,7 +85,7 @@ locals {
         }
         operation_policies = merge(
           local.deployments_operation_policies,
-          local.has_llm_backends && var.inference_api_type == "OpenAIV1" ? {
+          local.has_llm_backends ? {
             "listModels"    = file("${local.apis_dir}/shared/universal-llm-api-deployments-policy.xml")
             "retrieveModel" = file("${local.apis_dir}/shared/universal-llm-api-deployment-by-name-policy.xml")
           } : {},

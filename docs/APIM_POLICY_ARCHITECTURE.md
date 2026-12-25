@@ -275,6 +275,18 @@ get_available_models, metadata_config, backend_contract}` upload.
   compatible with the surface, and exposes the remaining members as
   `alias-fallback-members` for the retry block (cross-model, cross-cloud
   fallback on 429/5xx). `resolve-model-alias` then only rewrites the body.
+- **Request bodies keep the client's text.** The fragments that set the `model` of a body
+  (`set-target-backend-pool`, `resolve-model-alias`, and `path-builder` for `/unified-ai/claude`) replace
+  that value in the original text. Writing parsed JSON back would reformat dates and numbers, and Claude
+  can reject a conversation whose earlier turns changed. A body with no plain `model` property, or with several,
+  is still normalised, so the backend can't read another model than the one the gateway checked. The three
+  copies of this code must stay the same (a fragment can't include a fragment; a unit test compares them).
+- **What holds a stream.** APIM reads the whole response before any policy whose expression *mentions*
+  `context.Response.Body`, even when that code doesn't run. The client then gets a streamed answer in one
+  piece at the end. Put such an expression in its own step, inside a `<choose>` that streams skip.
+  `usage-event` does this, but by default it still holds the streams of contracts with `usage_events`, to
+  report their tokens ([DEPLOYMENT_GUIDE §6.10](DEPLOYMENT_GUIDE.md#610-usage-and-pii-audit-events-event-hubs)).
+  An APIM request trace shows the culprit: `Reading response payload because next handler requires access to it`.
 - **Session affinity.** A pool of a model flagged `sessionAwareModel` gets an
   APIM affinity cookie (`session_affinity`), so stateful APIs (Responses,
   Assistants) stay on one backend. Clients must replay the cookie.
@@ -392,7 +404,7 @@ several APIs live in
 |---|---|---|
 | `deployments` (GET `/deployments`) | `universal-llm-api` | [universal-llm-api-deployments-policy.xml](../stacks/llm-backend-onboarding/apis/shared/universal-llm-api-deployments-policy.xml) |
 | `deployment-by-name` (GET `/deployments/{id}`) | `universal-llm-api` | [universal-llm-api-deployment-by-name-policy.xml](../stacks/llm-backend-onboarding/apis/shared/universal-llm-api-deployment-by-name-policy.xml) |
-| `listModels` / `retrieveModel` (only when `inference_api_type = "OpenAIV1"`) | `universal-llm-api` | Same two files as above |
+| `listModels` / `retrieveModel` | `universal-llm-api` | Same two files as above |
 | `deployments` (GET `/deployments`) | `azure-openai-api` | [universal-llm-api-deployments-policy.xml](../stacks/llm-backend-onboarding/apis/shared/universal-llm-api-deployments-policy.xml) |
 | `deployment-by-name` (GET `/deployments/{id}/info`) | `azure-openai-api` | [universal-llm-api-deployment-by-name-policy.xml](../stacks/llm-backend-onboarding/apis/shared/universal-llm-api-deployment-by-name-policy.xml) |
 | `deployments` + `deployment-by-name` (unified-AI, via azapi) | `unified-ai-api` | [unified-ai-api-deployments-policy.xml](../stacks/llm-backend-onboarding/apis/unified-ai-api/unified-ai-api-deployments-policy.xml), [unified-ai-api-deployment-by-name-policy.xml](../stacks/llm-backend-onboarding/apis/unified-ai-api/unified-ai-api-deployment-by-name-policy.xml) |

@@ -103,7 +103,7 @@ def request_for(api_name, api_path, gateway_url, model):
     """(url, body) of a chat completion on an LLM API, or None for an API this script doesn't call."""
     messages = [{"role": "user", "content": "Reply with one word: pong"}]
     path = api_path.strip("/")
-    if api_name == "azure-openai-api" or (api_name == "universal-llm-api" and path.endswith("openai")):
+    if api_name == "azure-openai-api":
         return (f"{gateway_url}/{path}/deployments/{urllib.parse.quote(model, safe='')}/chat/completions"
                 f"?api-version={AOAI_API_VERSION}", {"messages": messages})
     if api_name == "universal-llm-api":

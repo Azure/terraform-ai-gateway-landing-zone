@@ -103,10 +103,7 @@ def request_shapes(model, kind, btype, apis, gateway_url, prompt):
 
     if kind == "chat" and btype in OPENAI_COMPAT:
         if uni is not None:
-            if uni.endswith("openai") and btype in AOAI_TYPES:  # a universal API published on an /openai path
-                out.append(("universal-llm-api", "deployments/{model}/chat/completions", *aoai_style(uni, "chat/completions", {"messages": msgs}), "openai-chat"))
-            elif not uni.endswith("openai"):
-                out.append(("universal-llm-api", "chat/completions", f"{g}/{uni}/chat/completions", {"model": model, "messages": msgs}, "openai-chat"))
+            out.append(("universal-llm-api", "chat/completions", f"{g}/{uni}/chat/completions", {"model": model, "messages": msgs}, "openai-chat"))
         if aoai is not None and btype in AOAI_TYPES:
             out.append(("azure-openai-api", "deployments/{model}/chat/completions", *aoai_style(aoai, "chat/completions", {"messages": msgs}), "openai-chat"))
         if unified is not None:
@@ -122,7 +119,7 @@ def request_shapes(model, kind, btype, apis, gateway_url, prompt):
                     {"model": model, "max_tokens": 256, "messages": msgs}, "claude"))
     elif kind == "embeddings" and btype in EMBEDDING_TYPES:
         body = {"model": model, "input": prompt}
-        if uni is not None and not uni.endswith("openai"):
+        if uni is not None:
             out.append(("universal-llm-api", "embeddings", f"{g}/{uni}/embeddings", body, "embeddings"))
         if aoai is not None and btype in AOAI_TYPES:
             out.append(("azure-openai-api", "deployments/{model}/embeddings", *aoai_style(aoai, "embeddings", {"input": prompt}), "embeddings"))

@@ -229,7 +229,7 @@ APIs this repository publishes:
 
 | API name | Path | Key header / query | Published by | Enabled by |
 |---|---|---|---|---|
-| `universal-llm-api` | `/models` (`inference_api_type = OpenAIV1`, default; `openai` / `inference` for the others) | `api-key` / `api-key` | llm-backend-onboarding | always |
+| `universal-llm-api` | `/models` | `api-key` / `api-key` | llm-backend-onboarding | always |
 | `azure-openai-api` | `/openai` | `api-key` / `api-key` | llm-backend-onboarding | always |
 | `unified-ai-api` | `/unified-ai` | `api-key` / `api-key` | llm-backend-onboarding | `features.unified_ai_api` |
 | `ai-model-inference-api` | `/ai-inference` | `api-key` / `api-key` | llm-backend-onboarding | `features.ai_model_inference` |

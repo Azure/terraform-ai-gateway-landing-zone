@@ -185,18 +185,44 @@
             <choose>
                 <when condition="@(context.Request.Method != &quot;GET&quot; &amp;&amp; context.Request.Method != &quot;DELETE&quot;)">
                     <set-body>@{
-                        try {
-                            var bodyText = context.Request.Body.As<string>(preserveContent: true);
-                            if (string.IsNullOrEmpty(bodyText)) { return bodyText; }
-                            var body = JObject.Parse(bodyText);
-                            if (body["model"] != null) {
-                                body["model"] = (string)context.Variables["requestedModel"];
-                                return body.ToString();
-                            }
-                            return bodyText;
-                        } catch {
-                            return context.Request.Body.As<string>(preserveContent: true);
+                        // Sets the top-level "model" in the original text. Writing the parsed JSON back would change the
+                        // client's content (Json.NET reformats dates and numbers), and Claude can reject a conversation whose
+                        // earlier turns changed (its thinking blocks are bound to them).
+                        var bodyText = context.Request.Body.As<string>(preserveContent: true);
+                        if (string.IsNullOrEmpty(bodyText)) { return bodyText; }
+                        JObject body;
+                        try { body = JObject.Parse(bodyText); } catch { return bodyText; }
+                        if (body["model"] == null) { return bodyText; }
+                        var model = (string)context.Variables["requestedModel"];
+                        int depth = 0, from = 0, to = 0, matches = 0;
+                        for (int i = 0; i < bodyText.Length; i++)
+                        {
+                            var c = bodyText[i];
+                            if (c == '{' || c == '[') { depth++; continue; }
+                            if (c == '}' || c == ']') { depth--; continue; }
+                            if (c != '"') { continue; }
+                            int start = i++;
+                            while (i < bodyText.Length && bodyText[i] != '"') { i += bodyText[i] == '\\' ? 2 : 1; }
+                            if (depth != 1) { continue; }
+                            // A top-level string followed by a colon is a property name.
+                            int next = i + 1;
+                            while (next < bodyText.Length && char.IsWhiteSpace(bodyText[next])) { next++; }
+                            if (next >= bodyText.Length || bodyText[next] != ':') { continue; }
+                            var name = bodyText.Substring(start + 1, i - start - 1);
+                            if (name.IndexOf('\\') >= 0) { matches = 2; break; }
+                            if (name != "model") { continue; }
+                            from = next + 1;
+                            while (from < bodyText.Length && char.IsWhiteSpace(bodyText[from])) { from++; }
+                            if (from >= bodyText.Length || bodyText[from] != '"') { matches = 2; break; }
+                            to = from + 1;
+                            while (to < bodyText.Length && bodyText[to] != '"') { to += bodyText[to] == '\\' ? 2 : 1; }
+                            matches++;
                         }
+                        if (matches == 1) { return bodyText.Substring(0, from) + JsonConvert.SerializeObject(model) + bodyText.Substring(to + 1); }
+                        // No plain "model" property or several of them (the backend could read
+                        // another one than the gateway checked): write normalised JSON.
+                        body["model"] = model;
+                        return body.ToString();
                     }</set-body>
                 </when>
             </choose>
