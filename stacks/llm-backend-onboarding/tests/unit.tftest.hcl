@@ -533,6 +533,11 @@ run "model_apis_ask_for_gzip_and_trace_the_usage_detail" {
     ])
     error_message = "Both model APIs include the request part after strip-backend-headers and the usage part in the outbound section."
   }
+  # APIM reads the whole response before a policy whose expression mentions the body, which holds streams.
+  assert {
+    condition     = can(regex("(?s)^<fragment>\\s*<!--.*?-->\\s*<choose>\\s*<when condition=\"[^\n]*\"Content-Type\"[^\n]*Contains\\(\"json\"\\)\\)\">\\s*<set-variable name=\"aifinops-usage\".*</when>\\s*</choose>\\s*</fragment>\\s*$", file("${path.module}/fragments/frag-aifinops-usage-detail.xml")))
+    error_message = "The whole usage fragment sits inside a <choose> that only JSON responses enter, so streams pass through."
+  }
 }
 
 # Prompts and answers are logged by default; each side can be turned off without losing the token counts.
