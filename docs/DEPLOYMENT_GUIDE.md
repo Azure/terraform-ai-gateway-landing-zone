@@ -492,6 +492,7 @@ Platform-team requests for an ALZ:
 | Keep the APIM logger credentials out of APIM's own secrets | `platform.tfvars` `apim_logging.credentials_in_key_vault` (default `true`) | `task apply STACK=platform …`; see [6.8](#68-apim-logger-credentials-in-key-vault) |
 | Answer similar chat prompts from a cache | `platform.tfvars` `features.semantic_cache` + an embeddings model, `gateway-config.tfvars` `semantic_cache`, contract `services[*].semantic_cache` | see [6.9 Semantic cache](#69-semantic-cache) |
 | Record every request of a contract (usage events), audit PII processing | contract `services[*].usage_events = true`; PII contracts include `pii-audit` | see [6.10 Usage and PII audit events](#610-usage-and-pii-audit-events-event-hubs) |
+| Keep prompts and answers out of the logs | `llm-backend-onboarding.tfvars` `llm_message_logging` | `task apply STACK=llm-backend-onboarding …`; see [6.11](#611-prompts-and-answers-in-the-logs) |
 | Republish only the usage-ingestion workflows | `logicapp-src/usage-ingestion-logicapp/` | `task logic-app-code ENV=<env>` |
 | Add a subnet / DNS zone link (greenfield) | `network.tfvars` | `task apply STACK=network …` |
 
@@ -1184,6 +1185,26 @@ detected value with its placeholder. Use it only for testing, never with real da
 `ai-usage-ingestion` run history (Logic App, *Run history*) shows one run per event, and the
 `Create_Usage_Log` input is the document; the Cosmos DB item has the same `id`. Cosmos DB is private:
 query it from the VNet.
+
+### 6.11 Prompts and answers in the logs
+
+By default every LLM API logs the full text of prompts and answers (up to 256 KB each) to the
+`ApiManagementGatewayLlmLog` table of the Log Analytics workspace. Prompts are logged **as the client sent
+them**, before any PII anonymization, and coding agents send source code. To stop it:
+
+```hcl
+# llm-backend-onboarding.tfvars
+llm_message_logging = {
+  prompts     = false
+  completions = false
+}
+```
+
+- It applies to the Universal LLM, Azure OpenAI and Unified AI APIs together.
+- Token counts and models are still logged, so usage reports don't change.
+- Text logged earlier stays in the workspace until its retention ends.
+- To keep the text for audit, leave the setting on, restrict who can read the table, and set its retention.
+- `max_size_bytes` cuts long messages (1 to 262144, the APIM limit).
 
 ## 7. CI/CD (GitHub Actions)
 
