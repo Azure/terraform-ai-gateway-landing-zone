@@ -1084,11 +1084,42 @@ fragment in its outbound and on-error sections, so every API of the product and 
   (read from the prompt cache) and `cacheWriteTokens` (written to it; Anthropic only). Anthropic reports
   its `input_tokens` without them, so the event adds them.
 - `token-limit`: a streamed response. The total from the token limit's `tokensConsumed` variable; prompt
-  and completion stay 0. Verified equal to the gateway log's count. A contract with `usage_events` and
+  and completion stay 0. Verified equal to the gateway log's count. **The client gets the stream in one piece
+  at the end**, because APIM knows the total only then (see *Streams* below). A contract with `usage_events` and
   no `token_limit` gets a metering-only `llm-token-limit` (100,000,000 tokens per minute, LLM requests
   only) for this count. A higher value fails in APIM at runtime ("Attempted to divide by zero").
+- `gateway-log`: a streamed response that wasn't held. The event has no tokens; they are in the gateway log.
 - `none`: non-LLM APIs, tool / agent calls, gateway answers and errors. The policy never reads a
-  streamed or tool / agent response body.
+  tool / agent response body.
+
+**Streams.** For interactive clients (chat, coding agents), let streams through in a custom `policy_xml`,
+next to `usageEventsEnabled`:
+
+```xml
+<set-variable name="usageEventsHoldStreams" value="false" />
+```
+
+Streamed requests then get an event without tokens (`tokensSource = gateway-log`). Their tokens are in
+`ApiManagementGatewayLlmLog`, where `CorrelationId` is the event's `id`. For tokens per user, also write the
+user ID to the gateway log from the policy:
+
+```xml
+<trace source="usage-user" severity="information">
+    <message>@(context.Variables.GetValueOrDefault<string>("endUserId", "NA"))</message>
+</trace>
+```
+
+```kusto
+let users = ApiManagementGatewayLogs
+| where TraceRecords has "usage-user"
+| mv-expand r = TraceRecords
+| where r.source == "usage-user"
+| project CorrelationId, UserId = tostring(r.message);
+ApiManagementGatewayLlmLog
+| summarize Tokens = max(TotalTokens), Model = take_any(ModelName) by CorrelationId
+| join kind=inner users on CorrelationId
+| summarize Tokens = sum(Tokens), Requests = count() by UserId, Model
+```
 
 **Outcomes.**
 

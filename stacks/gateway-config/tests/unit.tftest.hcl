@@ -326,6 +326,14 @@ run "usage_events_key_rejections_off_by_default" {
     )
     error_message = "Key rejections aren't recorded by default; the event is emitted once per request."
   }
+  # APIM reads the whole response before a policy whose expression mentions the body, which holds streams.
+  assert {
+    condition = (
+      !strcontains(regex("(?s)<log-to-eventhub .*</log-to-eventhub>", local.event_fragments["usage-event"].xml), "context.Response.Body") &&
+      length(regexall("(?s)<when condition=\"@\\{[^\"]*\"usageEventStatus\".{0,900}usageEventsHoldStreams.{0,200}<set-variable name=\"usageEventUsage\"", local.event_fragments["usage-event"].xml)) == 1
+    )
+    error_message = "Only the usageEventUsage step may mention context.Response.Body, and streams can skip it (usageEventsHoldStreams)."
+  }
   assert {
     condition = (
       length(regexall("<log-to-eventhub logger-id=\"usage-eventhub-logger\">", module.shared_fragments.xml["security-handler"])) == 4 &&
