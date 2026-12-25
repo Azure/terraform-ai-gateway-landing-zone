@@ -511,3 +511,28 @@ run "azure_monitor_request_headers_can_be_changed" {
     error_message = "azure_monitor_request_headers sets the headers logged by every LLM API."
   }
 }
+
+# Streams reach the client event by event, and the three fragments that set the body's model share one
+# implementation: it edits the original text, so a client's conversation isn't reformatted.
+run "claude_surface_streams_and_keeps_the_clients_body" {
+  command = plan
+
+  variables {
+    features = { unified_ai_api = true }
+  }
+
+  assert {
+    condition     = can(regex("<forward-request [^\n]*buffer-response=\"false\"", local.llm_apis["unified-ai-api"].api.policy_xml))
+    error_message = "The Unified AI API must not buffer server-sent events."
+  }
+  assert {
+    condition = length(distinct([
+      for f in [
+        "${path.module}/fragments/frag-set-target-backend-pool.xml",
+        "${path.module}/fragments/frag-path-builder.xml",
+        "${path.module}/../../modules/llm-routing/templates/frag-resolve-model-alias.xml",
+      ] : replace(regex("(?s)// Sets the top-level \"model\".*?return body\\.ToString\\(\\);", file(f)), "/\\s*if \\(body\\[\"model\"\\] == null\\) [^\n]*/", "")
+    ])) == 1
+    error_message = "The body rewrite of set-target-backend-pool, path-builder and resolve-model-alias must stay the same (path-builder alone adds a missing model)."
+  }
+}
