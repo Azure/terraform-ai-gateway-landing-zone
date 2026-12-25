@@ -60,10 +60,13 @@ locals {
       sampling    = { samplingType = "fixed", percentage = 100 }
       frontend    = local.azure_monitor_frontend
       backend     = local.azure_monitor_no_body
+      # Token counts are always logged (usage reports read them); the message text per llm_message_logging.
+      # null, not left out: azapi plans no change for a property that is only missing from the body, so
+      # turning the setting off would never reach an existing gateway.
       largeLanguageModel = {
         logs      = "enabled"
-        requests  = { messages = "all", maxSizeInBytes = 262144 }
-        responses = { messages = "all", maxSizeInBytes = 262144 }
+        requests  = var.llm_message_logging.prompts ? { messages = "all", maxSizeInBytes = var.llm_message_logging.max_size_bytes } : null
+        responses = var.llm_message_logging.completions ? { messages = "all", maxSizeInBytes = var.llm_message_logging.max_size_bytes } : null
       }
     }
   }
