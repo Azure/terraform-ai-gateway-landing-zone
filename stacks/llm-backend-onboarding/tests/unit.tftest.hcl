@@ -511,3 +511,92 @@ run "azure_monitor_request_headers_can_be_changed" {
     error_message = "azure_monitor_request_headers sets the headers logged by every LLM API."
   }
 }
+
+# Prompts and answers are logged by default; each side can be turned off without losing the token counts.
+run "prompts_and_answers_are_logged_by_default" {
+  command = plan
+
+  assert {
+    condition = alltrue([for a in local.llm_apis :
+      jsonencode(a.azure_monitor_diagnostic.properties.largeLanguageModel) == jsonencode({
+        logs      = "enabled"
+        requests  = { messages = "all", maxSizeInBytes = 262144 }
+        responses = { messages = "all", maxSizeInBytes = 262144 }
+      })
+      if a.azure_monitor_diagnostic != null
+    ])
+    error_message = "Without llm_message_logging the diagnostic stays as it was: full prompts and answers."
+  }
+}
+
+run "message_logging_can_be_turned_off" {
+  command = plan
+
+  variables {
+    features            = { unified_ai_api = true }
+    llm_message_logging = { prompts = false, completions = false }
+  }
+
+  assert {
+    condition     = local.llm_apis["unified-ai-api"].azure_monitor_diagnostic != null
+    error_message = "The Unified AI API (the coding agents' surface) is covered by the setting."
+  }
+  assert {
+    condition = alltrue([for a in local.llm_apis :
+      jsonencode(a.azure_monitor_diagnostic.properties.largeLanguageModel) == jsonencode({ logs = "enabled", requests = null, responses = null })
+      if a.azure_monitor_diagnostic != null
+    ])
+    error_message = "No message text is logged (explicit null: azapi ignores a missing property); the LLM log (token counts) stays on for the usage reports."
+  }
+}
+
+run "one_side_of_message_logging" {
+  command = plan
+
+  variables {
+    llm_message_logging = { prompts = false, max_size_bytes = 1024 }
+  }
+
+  assert {
+    condition = alltrue([for a in local.llm_apis :
+      jsonencode(a.azure_monitor_diagnostic.properties.largeLanguageModel) == jsonencode({ logs = "enabled", requests = null, responses = { messages = "all", maxSizeInBytes = 1024 } })
+      if a.azure_monitor_diagnostic != null
+    ])
+    error_message = "Only the answers are logged, cut at max_size_bytes."
+  }
+}
+
+run "message_size_above_the_apim_limit_is_rejected" {
+  command = plan
+
+  variables {
+    llm_message_logging = { max_size_bytes = 262145 }
+  }
+
+  expect_failures = [var.llm_message_logging]
+}
+
+# Streams reach the client event by event, and the three fragments that set the body's model share one
+# implementation: it edits the original text, so a client's conversation isn't reformatted.
+run "claude_surface_streams_and_keeps_the_clients_body" {
+  command = plan
+
+  variables {
+    features = { unified_ai_api = true }
+  }
+
+  assert {
+    condition     = can(regex("<forward-request [^\n]*buffer-response=\"false\"", local.llm_apis["unified-ai-api"].api.policy_xml))
+    error_message = "The Unified AI API must not buffer server-sent events."
+  }
+  assert {
+    condition = length(distinct([
+      for f in [
+        "${path.module}/fragments/frag-set-target-backend-pool.xml",
+        "${path.module}/fragments/frag-path-builder.xml",
+        "${path.module}/../../modules/llm-routing/templates/frag-resolve-model-alias.xml",
+      ] : replace(regex("(?s)// Sets the top-level \"model\".*?return body\\.ToString\\(\\);", file(f)), "/\\s*if \\(body\\[\"model\"\\] == null\\) [^\n]*/", "")
+    ])) == 1
+    error_message = "The body rewrite of set-target-backend-pool, path-builder and resolve-model-alias must stay the same (path-builder alone adds a missing model)."
+  }
+}

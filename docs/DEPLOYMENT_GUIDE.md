@@ -492,6 +492,7 @@ Platform-team requests for an ALZ:
 | Keep the APIM logger credentials out of APIM's own secrets | `platform.tfvars` `apim_logging.credentials_in_key_vault` (default `true`) | `task apply STACK=platform …`; see [6.8](#68-apim-logger-credentials-in-key-vault) |
 | Answer similar chat prompts from a cache | `platform.tfvars` `features.semantic_cache` + an embeddings model, `gateway-config.tfvars` `semantic_cache`, contract `services[*].semantic_cache` | see [6.9 Semantic cache](#69-semantic-cache) |
 | Record every request of a contract (usage events), audit PII processing | contract `services[*].usage_events = true`; PII contracts include `pii-audit` | see [6.10 Usage and PII audit events](#610-usage-and-pii-audit-events-event-hubs) |
+| Keep prompts and answers out of the logs | `llm-backend-onboarding.tfvars` `llm_message_logging` | `task apply STACK=llm-backend-onboarding …`; see [6.11](#611-prompts-and-answers-in-the-logs) |
 | Republish only the usage-ingestion workflows | `logicapp-src/usage-ingestion-logicapp/` | `task logic-app-code ENV=<env>` |
 | Add a subnet / DNS zone link (greenfield) | `network.tfvars` | `task apply STACK=network …` |
 
@@ -1074,18 +1075,51 @@ fragment in its outbound and on-error sections, so every API of the product and 
 | `model` (the provider's, e.g. `gpt-5.4-mini-2026-03-17`), `deploymentName`, `modelAlias`, `backendId` | LLM routing |
 | `outcome`, `statusCode`, `reason`, `errorSource` | see *Outcomes* below |
 | `stream`, `cacheHit`, `durationMs` | the response |
-| `promptTokens`, `responseTokens`, `totalTokens`, `cachedTokens`, `reasoningTokens`, `tokensSource` | see below |
+| `promptTokens`, `responseTokens`, `totalTokens`, `cachedTokens`, `cacheWriteTokens`, `reasoningTokens`, `tokensSource` | see below |
 | `gatewayName`, `gatewayRegion`, `aiGatewayId`, `RequestIp`, `sessionId`, `endUserId` | upstream `ai-usage` fields |
 
 `tokensSource`:
 - `response`: a non-streaming LLM response with a `usage` object (chat completions, Responses API,
-  embeddings). The provider's counts.
+  embeddings, Anthropic Messages). The provider's counts. `promptTokens` always includes `cachedTokens`
+  (read from the prompt cache) and `cacheWriteTokens` (written to it; Anthropic only). Anthropic reports
+  its `input_tokens` without them, so the event adds them.
 - `token-limit`: a streamed response. The total from the token limit's `tokensConsumed` variable; prompt
-  and completion stay 0. Verified equal to the gateway log's count. A contract with `usage_events` and
+  and completion stay 0. Verified equal to the gateway log's count. **The client gets the stream in one piece
+  at the end**, because APIM knows the total only then (see *Streams* below). A contract with `usage_events` and
   no `token_limit` gets a metering-only `llm-token-limit` (100,000,000 tokens per minute, LLM requests
   only) for this count. A higher value fails in APIM at runtime ("Attempted to divide by zero").
+- `gateway-log`: a streamed response that wasn't held. The event has no tokens; they are in the gateway log.
 - `none`: non-LLM APIs, tool / agent calls, gateway answers and errors. The policy never reads a
-  streamed or tool / agent response body.
+  tool / agent response body.
+
+**Streams.** For interactive clients (chat, coding agents), let streams through in a custom `policy_xml`,
+next to `usageEventsEnabled`:
+
+```xml
+<set-variable name="usageEventsHoldStreams" value="false" />
+```
+
+Streamed requests then get an event without tokens (`tokensSource = gateway-log`). Their tokens are in
+`ApiManagementGatewayLlmLog`, where `CorrelationId` is the event's `id`. For tokens per user, also write the
+user ID to the gateway log from the policy:
+
+```xml
+<trace source="usage-user" severity="information">
+    <message>@(context.Variables.GetValueOrDefault<string>("endUserId", "NA"))</message>
+</trace>
+```
+
+```kusto
+let users = ApiManagementGatewayLogs
+| where TraceRecords has "usage-user"
+| mv-expand r = TraceRecords
+| where r.source == "usage-user"
+| project CorrelationId, UserId = tostring(r.message);
+ApiManagementGatewayLlmLog
+| summarize Tokens = max(TotalTokens), Model = take_any(ModelName) by CorrelationId
+| join kind=inner users on CorrelationId
+| summarize Tokens = sum(Tokens), Requests = count() by UserId, Model
+```
 
 **Outcomes.**
 
@@ -1182,6 +1216,26 @@ detected value with its placeholder. Use it only for testing, never with real da
 `ai-usage-ingestion` run history (Logic App, *Run history*) shows one run per event, and the
 `Create_Usage_Log` input is the document; the Cosmos DB item has the same `id`. Cosmos DB is private:
 query it from the VNet.
+
+### 6.11 Prompts and answers in the logs
+
+By default every LLM API logs the full text of prompts and answers (up to 256 KB each) to the
+`ApiManagementGatewayLlmLog` table of the Log Analytics workspace. Prompts are logged **as the client sent
+them**, before any PII anonymization, and coding agents send source code. To stop it:
+
+```hcl
+# llm-backend-onboarding.tfvars
+llm_message_logging = {
+  prompts     = false
+  completions = false
+}
+```
+
+- It applies to the Universal LLM, Azure OpenAI and Unified AI APIs together.
+- Token counts and models are still logged, so usage reports don't change.
+- Text logged earlier stays in the workspace until its retention ends.
+- To keep the text for audit, leave the setting on, restrict who can read the table, and set its retention.
+- `max_size_bytes` cuts long messages (1 to 262144, the APIM limit).
 
 ## 7. CI/CD (GitHub Actions)
 

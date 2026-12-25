@@ -23,16 +23,80 @@
               gateway logs), so a retried delivery upserts the same document.
     Tokens (tokensSource), outcome = response only:
       response     non-streaming LLM response with a usage object (chat completions,
-                   Responses API, embeddings): the provider's counts;
+                   Responses API, embeddings, Anthropic Messages): the provider's counts.
+                   promptTokens includes cachedTokens (read from the prompt cache) and
+                   cacheWriteTokens (written to it, Anthropic only) for every provider;
       token-limit  streamed response: the tokens-consumed variable of the product's llm-token-limit
                    (total only; access contracts with usage_events add a metering-only limit when
-                   they have no token_limit);
+                   they have no token_limit). The total exists only when the stream has ended, so the
+                   client gets the whole answer at once;
+      gateway-log  streamed response with usageEventsHoldStreams = "false" (set in the product policy, for
+                   interactive clients such as coding agents): the stream passes through as it arrives and
+                   the event has no tokens. They are in ApiManagementGatewayLlmLog, CorrelationId = id;
       none         no token information (non-LLM APIs, tool / agent calls, gateway answers, errors).
-    The response body is read only for non-streaming LLM responses (preserveContent: the body
-    still reaches the client); streams (text/event-stream) and tool / agent calls are never read.
+    APIM reads the whole response before a policy whose expression mentions context.Response.Body, even when
+    that code doesn't run. So only the usageEventUsage step below mentions it, and it runs only for LLM
+    responses whose tokens the event reports: everything else reaches the client as it arrives.
 -->
 <choose>
     <when condition="@(!context.Variables.ContainsKey("usageEventEmitted") && (context.Variables.GetValueOrDefault<string>("usageEventsEnabled", "false") == "true" || (${record_key_rejections} && context.Subscription == null && (context.LastError != null || context.Variables.GetValueOrDefault<string>("usageEventReason", "") == "security-handler"))))">
+        <choose>
+            <when condition="@{
+                if (context.Variables.ContainsKey("usageEventStatus") || context.LastError != null) { return false; }
+                var requestedModel = context.Variables.GetValueOrDefault<string>("requestedModel", "");
+                if (string.IsNullOrEmpty(requestedModel) || requestedModel == "non-llm-request"
+                    || context.Variables.GetValueOrDefault<string>("assetKind", "llm") != "llm") { return false; }
+                return context.Response.Headers.GetValueOrDefault("Content-Type", "").IndexOf("text/event-stream", StringComparison.OrdinalIgnoreCase) < 0
+                    || context.Variables.GetValueOrDefault<string>("usageEventsHoldStreams", "true") != "false";
+            }">
+                <set-variable name="usageEventUsage" value="@{
+                    var contentType = context.Response.Headers.GetValueOrDefault("Content-Type", "");
+                    // is-streaming is a bool when the Unified AI request-processor sets it: read it type-tolerantly
+                    // (GetValueOrDefault<string> throws on a bool and fails the request after the backend answered).
+                    var stream = contentType.IndexOf("text/event-stream", StringComparison.OrdinalIgnoreCase) >= 0
+                        || (context.Variables.ContainsKey("is-streaming")
+                            && string.Equals(Convert.ToString(context.Variables["is-streaming"]), "true", StringComparison.OrdinalIgnoreCase));
+                    var result = new JObject();
+                    if (stream)
+                    {
+                        if (context.Variables.ContainsKey("tokensConsumed"))
+                        {
+                            result["totalTokens"] = Convert.ToInt64(context.Variables["tokensConsumed"]);
+                            result["tokensSource"] = "token-limit";
+                        }
+                        return result;
+                    }
+                    if (contentType.IndexOf("json", StringComparison.OrdinalIgnoreCase) < 0) { return result; }
+                    try
+                    {
+                        var body = context.Response.Body.As<JObject>(preserveContent: true);
+                        var usage = body?["usage"] as JObject;
+                        result["model"] = body?["model"]?.ToString();
+                        if (usage != null)
+                        {
+                            // Chat completions / embeddings: prompt_ / completion_tokens; Responses API: input_ / output_tokens.
+                            // Anthropic Messages: input_tokens leaves out the tokens read from and written to the prompt cache.
+                            var cacheReadTokens = usage["cache_read_input_tokens"]?.Value<long?>() ?? 0;
+                            var cacheWriteTokens = usage["cache_creation_input_tokens"]?.Value<long?>() ?? 0;
+                            var promptTokens = usage["prompt_tokens"]?.Value<long>() ?? ((usage["input_tokens"]?.Value<long>() ?? 0) + cacheReadTokens + cacheWriteTokens);
+                            var responseTokens = usage["completion_tokens"]?.Value<long>() ?? usage["output_tokens"]?.Value<long>() ?? 0;
+                            var totalTokens = usage["total_tokens"]?.Value<long>() ?? (promptTokens + responseTokens);
+                            var cachedTokens = (usage["prompt_tokens_details"] ?? usage["input_tokens_details"])?["cached_tokens"]?.Value<long>() ?? cacheReadTokens;
+                            var reasoningTokens = (usage["completion_tokens_details"] ?? usage["output_tokens_details"])?["reasoning_tokens"]?.Value<long>() ?? 0;
+                            result["promptTokens"] = promptTokens;
+                            result["responseTokens"] = responseTokens;
+                            result["totalTokens"] = totalTokens;
+                            result["cachedTokens"] = cachedTokens;
+                            result["cacheWriteTokens"] = cacheWriteTokens;
+                            result["reasoningTokens"] = reasoningTokens;
+                            result["tokensSource"] = "response";
+                        }
+                    }
+                    catch (Exception) { }
+                    return result;
+                }" />
+            </when>
+        </choose>
         <log-to-eventhub logger-id="usage-eventhub-logger">@{
             var outcome = context.Variables.ContainsKey("usageEventStatus") ? "gateway" : (context.LastError != null ? "error" : "response");
             var status = outcome == "gateway"
@@ -41,38 +105,14 @@
             var requestedModel = context.Variables.GetValueOrDefault<string>("requestedModel", "");
             var isLlm = !string.IsNullOrEmpty(requestedModel) && requestedModel != "non-llm-request"
                 && context.Variables.GetValueOrDefault<string>("assetKind", "llm") == "llm";
-            var contentType = outcome == "response" ? context.Response.Headers.GetValueOrDefault("Content-Type", "") : "";
-            var stream = contentType.IndexOf("text/event-stream", StringComparison.OrdinalIgnoreCase) >= 0
-                || context.Variables.GetValueOrDefault<string>("is-streaming", "false") == "true";
-
-            long promptTokens = 0, responseTokens = 0, totalTokens = 0, cachedTokens = 0, reasoningTokens = 0;
-            string tokensSource = "none";
-            string responseModel = null;
-            if (outcome == "response" && isLlm && !stream && contentType.IndexOf("json", StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                try
-                {
-                    var body = context.Response.Body.As<JObject>(preserveContent: true);
-                    var usage = body?["usage"] as JObject;
-                    responseModel = body?["model"]?.ToString();
-                    if (usage != null)
-                    {
-                        // Chat completions / embeddings: prompt_ / completion_tokens; Responses API: input_ / output_tokens.
-                        promptTokens = usage["prompt_tokens"]?.Value<long>() ?? usage["input_tokens"]?.Value<long>() ?? 0;
-                        responseTokens = usage["completion_tokens"]?.Value<long>() ?? usage["output_tokens"]?.Value<long>() ?? 0;
-                        totalTokens = usage["total_tokens"]?.Value<long>() ?? (promptTokens + responseTokens);
-                        cachedTokens = (usage["prompt_tokens_details"] ?? usage["input_tokens_details"])?["cached_tokens"]?.Value<long>() ?? 0;
-                        reasoningTokens = (usage["completion_tokens_details"] ?? usage["output_tokens_details"])?["reasoning_tokens"]?.Value<long>() ?? 0;
-                        tokensSource = "response";
-                    }
-                }
-                catch (Exception) { }
-            }
-            else if (outcome == "response" && isLlm && stream && context.Variables.ContainsKey("tokensConsumed"))
-            {
-                totalTokens = Convert.ToInt64(context.Variables["tokensConsumed"]);
-                tokensSource = "token-limit";
-            }
+            var eventStream = outcome == "response" && context.Response.Headers.GetValueOrDefault("Content-Type", "").IndexOf("text/event-stream", StringComparison.OrdinalIgnoreCase) >= 0;
+            var stream = eventStream || (context.Variables.ContainsKey("is-streaming")
+                && string.Equals(Convert.ToString(context.Variables["is-streaming"]), "true", StringComparison.OrdinalIgnoreCase));
+            var usage = context.Variables.GetValueOrDefault<JObject>("usageEventUsage") ?? new JObject();
+            var responseModel = usage["model"]?.ToString();
+            if (string.IsNullOrEmpty(responseModel)) { responseModel = null; }
+            var tokensSource = usage["tokensSource"]?.ToString()
+                ?? (eventStream && isLlm && !context.Variables.ContainsKey("usageEventUsage") ? "gateway-log" : "none");
 
             var backendId = context.Variables.GetValueOrDefault<string>("targetBackendPool", "");
             if (string.IsNullOrEmpty(backendId)) { backendId = context.Variables.GetValueOrDefault<string>("selected-backend", "NA"); }
@@ -108,11 +148,12 @@
                 new JProperty("stream", stream),
                 new JProperty("cacheHit", context.Variables.GetValueOrDefault<string>("semanticCacheLookup", "") == "hit"),
                 new JProperty("tokensSource", tokensSource),
-                new JProperty("promptTokens", promptTokens),
-                new JProperty("responseTokens", responseTokens),
-                new JProperty("totalTokens", totalTokens),
-                new JProperty("cachedTokens", cachedTokens),
-                new JProperty("reasoningTokens", reasoningTokens),
+                new JProperty("promptTokens", usage["promptTokens"] ?? 0),
+                new JProperty("responseTokens", usage["responseTokens"] ?? 0),
+                new JProperty("totalTokens", usage["totalTokens"] ?? 0),
+                new JProperty("cachedTokens", usage["cachedTokens"] ?? 0),
+                new JProperty("cacheWriteTokens", usage["cacheWriteTokens"] ?? 0),
+                new JProperty("reasoningTokens", usage["reasoningTokens"] ?? 0),
                 new JProperty("durationMs", (long)context.Elapsed.TotalMilliseconds)
             ).ToString(Newtonsoft.Json.Formatting.None);
         }</log-to-eventhub>

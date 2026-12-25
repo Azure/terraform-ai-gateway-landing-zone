@@ -226,7 +226,10 @@
                     </choose>
                 </when>
             </choose>
-            <forward-request timeout="@(context.Variables.GetValueOrDefault<int>("request-timeout", 120))" buffer-request-body="true" />
+            <!-- buffer-response="false": Microsoft's setting for server-sent events. It isn't enough on its own: a
+                 policy whose expression mentions context.Response.Body still holds the whole stream, so keep
+                 such expressions inside a <choose> that streams skip (see the usage-event fragment). -->
+            <forward-request timeout="@(context.Variables.GetValueOrDefault<int>("request-timeout", 120))" buffer-request-body="true" buffer-response="false" />
         </retry>
     </backend>
     <outbound>

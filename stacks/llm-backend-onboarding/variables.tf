@@ -191,3 +191,27 @@ variable "azure_monitor_request_headers" {
   default     = ["x-agent-id", "x-cost-center", "x-session-id", "x-traffic-class", "x-user-hash", "x-user-id"]
   nullable    = false
 }
+
+variable "llm_message_logging" {
+  description = <<-EOT
+    Text of the prompts and answers in Log Analytics (table ApiManagementGatewayLlmLog), for every LLM API
+    of this stack that logs to Azure Monitor. Token counts and the model are logged either way, so usage
+    reports don't change.
+      prompts         log the messages clients send. Turn off when prompts carry personal data or source
+                      code (coding agents such as Claude Code send files).
+      completions     log the answers of the models.
+      max_size_bytes  longest message text logged, 1 to 262144 bytes.
+  EOT
+  type = object({
+    prompts        = optional(bool, true)
+    completions    = optional(bool, true)
+    max_size_bytes = optional(number, 262144)
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = var.llm_message_logging.max_size_bytes >= 1 && var.llm_message_logging.max_size_bytes <= 262144 && floor(var.llm_message_logging.max_size_bytes) == var.llm_message_logging.max_size_bytes
+    error_message = "llm_message_logging.max_size_bytes must be a whole number from 1 to 262144 (the APIM limit)."
+  }
+}

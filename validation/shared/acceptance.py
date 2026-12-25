@@ -500,8 +500,8 @@ required_roles = []   # or app roles, e.g. ["Model.Invoke"]
     <include-fragment fragment-id="pii-audit" />
 </outbound>
 <!-- needs gateway-config features.pii_anonymization = true (deploys the fragments).
-     The LLM logs (largeLanguageModel messages = all) still record the prompt as received:
-     set messages = "none" for products that carry PII. -->
+     The LLM logs still record the prompt as received: set llm_message_logging = { prompts = false }
+     in llm-backend-onboarding.tfvars when products carry PII. -->
 """,
     "content_safety": """
 <!-- access contract service: policy_xml, inbound (403 when a check fails) -->
