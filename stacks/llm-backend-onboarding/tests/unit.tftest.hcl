@@ -628,3 +628,13 @@ run "claude_surface_streams_and_keeps_the_clients_body" {
     error_message = "The body rewrite of set-target-backend-pool, path-builder and resolve-model-alias must stay the same (path-builder alone adds a missing model)."
   }
 }
+
+# APIM reads the whole response before a policy whose expression mentions the body, which holds streams.
+run "streamed_responses_api_answers_pass_through" {
+  command = plan
+
+  assert {
+    condition     = can(regex("IndexOf\\(\"text/event-stream\", StringComparison.OrdinalIgnoreCase\\) < 0\\s*\\)\">\\s*<set-variable name=\"newResponseId\"", file("${path.module}/fragments/frag-responses-id-cache-store.xml")))
+    error_message = "responses-id-cache-store reads the body only for answers that aren't streams."
+  }
+}

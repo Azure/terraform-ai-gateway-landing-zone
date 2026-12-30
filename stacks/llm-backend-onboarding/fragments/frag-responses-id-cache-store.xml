@@ -13,6 +13,9 @@
           (`isResponsesApi` set to true by the inbound fragment).
         - The HTTP method is POST (i.e. a `responses.create` operation).
         - The backend returned a 2xx status code.
+        - The answer isn't a stream (text/event-stream). APIM reads the whole response before a policy whose
+          expression mentions context.Response.Body, which would hold the stream until it ends. The ID of a
+          streamed response is therefore not recorded.
 
         Cache write:
             key   = "response-id-" + <id from response body>
@@ -38,6 +41,7 @@
             && context.Response != null
             && context.Response.StatusCode >= 200
             && context.Response.StatusCode < 300
+            && context.Response.Headers.GetValueOrDefault("Content-Type", "").IndexOf("text/event-stream", StringComparison.OrdinalIgnoreCase) < 0
         )">
             <set-variable name="newResponseId" value="@{
                 try
