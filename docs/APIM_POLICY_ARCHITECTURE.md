@@ -284,8 +284,8 @@ get_available_models, metadata_config, backend_contract}` upload.
 - **What holds a stream.** APIM reads the whole response before any policy whose expression *mentions*
   `context.Response.Body`, even when that code doesn't run. The client then gets a streamed answer in one
   piece at the end. Put such an expression in its own step, inside a `<choose>` that streams skip.
-  `aifinops-usage-detail` and `usage-event` do this, but by default `usage-event` still holds the streams of
-  contracts with `usage_events`, to report their tokens ([DEPLOYMENT_GUIDE §6.10](DEPLOYMENT_GUIDE.md#610-usage-and-pii-audit-events-event-hubs)).
+  `aifinops-usage-detail`, `responses-id-cache-store` and `usage-event` do this. `usage-event` holds only the
+  streams of contracts with `usage_events_hold_streams`, to report their tokens ([DEPLOYMENT_GUIDE §6.10](DEPLOYMENT_GUIDE.md#610-usage-and-pii-audit-events-event-hubs)).
   An APIM request trace shows the culprit: `Reading response payload because next handler requires access to it`.
 - **Session affinity.** A pool of a model flagged `sessionAwareModel` gets an
   APIM affinity cookie (`session_affinity`), so stateful APIs (Responses,

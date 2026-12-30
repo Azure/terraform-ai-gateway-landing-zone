@@ -26,13 +26,13 @@
                    Responses API, embeddings, Anthropic Messages): the provider's counts.
                    promptTokens includes cachedTokens (read from the prompt cache) and
                    cacheWriteTokens (written to it, Anthropic only) for every provider;
-      token-limit  streamed response: the tokens-consumed variable of the product's llm-token-limit
-                   (total only; access contracts with usage_events add a metering-only limit when
-                   they have no token_limit). The total exists only when the stream has ended, so the
-                   client gets the whole answer at once;
-      gateway-log  streamed response with usageEventsHoldStreams = "false" (set in the product policy, for
-                   interactive clients such as coding agents): the stream passes through as it arrives and
-                   the event has no tokens. They are in ApiManagementGatewayLlmLog, CorrelationId = id;
+      gateway-log  streamed response: it passes through as it arrives, and the event has no tokens.
+                   They are in ApiManagementGatewayLlmLog, CorrelationId = id;
+      token-limit  streamed response with usageEventsHoldStreams = "true" (set by access contracts with
+                   services[*].usage_events_hold_streams = true): the tokens-consumed variable of the
+                   product's llm-token-limit (total only; a contract without a token_limit gets a
+                   metering-only one). The total exists only when the stream has ended, so the client
+                   gets the whole answer at once;
       none         no token information (non-LLM APIs, tool / agent calls, gateway answers, errors).
     APIM reads the whole response before a policy whose expression mentions context.Response.Body, even when
     that code doesn't run. So only the usageEventUsage step below mentions it, and it runs only for LLM
@@ -47,7 +47,7 @@
                 if (string.IsNullOrEmpty(requestedModel) || requestedModel == "non-llm-request"
                     || context.Variables.GetValueOrDefault<string>("assetKind", "llm") != "llm") { return false; }
                 return context.Response.Headers.GetValueOrDefault("Content-Type", "").IndexOf("text/event-stream", StringComparison.OrdinalIgnoreCase) < 0
-                    || context.Variables.GetValueOrDefault<string>("usageEventsHoldStreams", "true") != "false";
+                    || context.Variables.GetValueOrDefault<string>("usageEventsHoldStreams", "false") == "true";
             }">
                 <set-variable name="usageEventUsage" value="@{
                     var contentType = context.Response.Headers.GetValueOrDefault("Content-Type", "");

@@ -1048,6 +1048,7 @@ Usage reporting has two paths:
 - **Per-request events (opt-in per contract).** One event per request goes to the `ai-usage` Event Hub, and
   `ai-usage-ingestion` writes it as is to `ai-usage-container`. Use it for request-level chargeback, non-LLM
   APIs (Document Intelligence, AI Search, MCP tools) and near-real-time feeds: events land within seconds.
+  Events of streamed answers have no tokens unless the contract holds streams (see *Streams* below).
 
 The upstream accelerator ships the Event Hub path but includes it in no policy; this repository adds the
 switch and an up-to-date event (the upstream `ai-usage` / `openai-usage` fragments read routing variables
@@ -1083,25 +1084,35 @@ fragment in its outbound and on-error sections, so every API of the product and 
   embeddings, Anthropic Messages). The provider's counts. `promptTokens` always includes `cachedTokens`
   (read from the prompt cache) and `cacheWriteTokens` (written to it; Anthropic only). Anthropic reports
   its `input_tokens` without them, so the event adds them.
-- `token-limit`: a streamed response. The total from the token limit's `tokensConsumed` variable; prompt
-  and completion stay 0. Verified equal to the gateway log's count. **The client gets the stream in one piece
-  at the end**, because APIM knows the total only then (see *Streams* below). A contract with `usage_events` and
-  no `token_limit` gets a metering-only `llm-token-limit` (100,000,000 tokens per minute, LLM requests
-  only) for this count. A higher value fails in APIM at runtime ("Attempted to divide by zero").
-- `gateway-log`: a streamed response that wasn't held. The event has no tokens; they are in the gateway log.
+- `gateway-log`: a streamed response. The event has no tokens; they are in the gateway log (see *Streams* below).
+- `token-limit`: a streamed response of a contract that holds streams (`usage_events_hold_streams`). The total
+  from the token limit's `tokensConsumed` variable; prompt and completion stay 0. Verified equal to the gateway
+  log's count. A contract without `token_limit` gets a metering-only `llm-token-limit` (100,000,000 tokens per
+  minute, LLM requests only) for this count. A higher value fails in APIM at runtime ("Attempted to divide by zero").
 - `none`: non-LLM APIs, tool / agent calls, gateway answers and errors. The policy never reads a
   tool / agent response body.
 
-**Streams.** For interactive clients (chat, coding agents), let streams through in a custom `policy_xml`,
-next to `usageEventsEnabled`:
+**Streams.** Streamed answers reach the client as they arrive. APIM knows their tokens only when the stream has
+ended, so their events have none (`tokensSource = gateway-log`). The hourly token metrics do include them. Per
+request, the tokens are in `ApiManagementGatewayLlmLog`, where `CorrelationId` is the event's `id`. Tokens per
+contract, streamed and not:
 
-```xml
-<set-variable name="usageEventsHoldStreams" value="false" />
+```kusto
+ApiManagementGatewayLlmLog
+| summarize Tokens = max(TotalTokens), Model = max(ModelName) by CorrelationId
+| join kind=inner (ApiManagementGatewayLogs | project CorrelationId, ProductId) on CorrelationId
+| summarize Tokens = sum(Tokens), Requests = count() by ProductId, Model
 ```
 
-Streamed requests then get an event without tokens (`tokensSource = gateway-log`). Their tokens are in
-`ApiManagementGatewayLlmLog`, where `CorrelationId` is the event's `id`. For tokens per user, also write the
-user ID to the gateway log from the policy:
+To have the total in the event instead, hold the streams. The client then gets a streamed answer **in one piece
+at the end**, so don't do this for chat or coding agents:
+
+```hcl
+usage_events              = true
+usage_events_hold_streams = true
+```
+
+For tokens per user, write the user ID to the gateway log from a custom `policy_xml`:
 
 ```xml
 <trace source="usage-user" severity="information">
@@ -1158,8 +1169,8 @@ what the generated one does:
 </on-error>
 ```
 
-A stream is counted only if the policy has an `llm-token-limit` with
-`tokens-consumed-variable-name="tokensConsumed"`.
+To hold streams for their token count, also set `usageEventsHoldStreams` to `"true"` in inbound, and give the
+policy an `llm-token-limit` with `tokens-consumed-variable-name="tokensConsumed"`.
 
 **How gateway answers are recorded.** APIM doesn't let a policy fragment include another fragment. API
 and operation policies include `usage-event` before a `return-response`. Fragments (`security-handler`,
