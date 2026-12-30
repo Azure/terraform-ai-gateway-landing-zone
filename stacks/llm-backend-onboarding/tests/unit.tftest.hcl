@@ -512,6 +512,34 @@ run "azure_monitor_request_headers_can_be_changed" {
   }
 }
 
+# AI FinOps gateway contract v2: a model response must be readable (API Management cannot read a Brotli body, so a
+# client offering br left the LLM log and the token metric without tokens), and its usage detail (cache, thinking,
+# tier) reaches the gateway logs as ai-gateway trace records. Both APIs that reach models include both fragments:
+# the request part after strip-backend-headers, the usage part in the outbound section.
+run "model_apis_ask_for_gzip_and_trace_the_usage_detail" {
+  command = plan
+
+  assert {
+    condition     = contains(keys(local.llm_fragments), "aifinops-request-detail") && contains(keys(local.llm_fragments), "aifinops-usage-detail")
+    error_message = "The stack owns the AI FinOps contract v2 fragments."
+  }
+  assert {
+    condition     = strcontains(file("${path.module}/fragments/frag-aifinops-request-detail.xml"), "<set-header name=\"Accept-Encoding\" exists-action=\"override\">") && strcontains(file("${path.module}/fragments/frag-aifinops-request-detail.xml"), "<value>gzip</value>")
+    error_message = "The request fragment overrides Accept-Encoding with gzip."
+  }
+  assert {
+    condition = alltrue([for f in ["universal-llm-api/universal-llm-api-policy-v2.xml", "unified-ai-api/unified-ai-api-policy.xml"] :
+      can(regex("(?s)<include-fragment fragment-id=\"strip-backend-headers\" />.*<include-fragment fragment-id=\"aifinops-request-detail\" />.*<outbound>\\s*<base />.*<include-fragment fragment-id=\"aifinops-usage-detail\" />", file("${path.module}/apis/${f}")))
+    ])
+    error_message = "Both model APIs include the request part after strip-backend-headers and the usage part in the outbound section."
+  }
+  # APIM reads the whole response before a policy whose expression mentions the body, which holds streams.
+  assert {
+    condition     = can(regex("(?s)^<fragment>\\s*<!--.*?-->\\s*<choose>\\s*<when condition=\"[^\n]*\"Content-Type\"[^\n]*Contains\\(\"json\"\\)\\)\">\\s*<set-variable name=\"aifinops-usage\".*</when>\\s*</choose>\\s*</fragment>\\s*$", file("${path.module}/fragments/frag-aifinops-usage-detail.xml")))
+    error_message = "The whole usage fragment sits inside a <choose> that only JSON responses enter, so streams pass through."
+  }
+}
+
 # Prompts and answers are logged by default; each side can be turned off without losing the token counts.
 run "prompts_and_answers_are_logged_by_default" {
   command = plan
@@ -598,5 +626,15 @@ run "claude_surface_streams_and_keeps_the_clients_body" {
       ] : replace(regex("(?s)// Sets the top-level \"model\".*?return body\\.ToString\\(\\);", file(f)), "/\\s*if \\(body\\[\"model\"\\] == null\\) [^\n]*/", "")
     ])) == 1
     error_message = "The body rewrite of set-target-backend-pool, path-builder and resolve-model-alias must stay the same (path-builder alone adds a missing model)."
+  }
+}
+
+# APIM reads the whole response before a policy whose expression mentions the body, which holds streams.
+run "streamed_responses_api_answers_pass_through" {
+  command = plan
+
+  assert {
+    condition     = can(regex("IndexOf\\(\"text/event-stream\", StringComparison.OrdinalIgnoreCase\\) < 0\\s*\\)\">\\s*<set-variable name=\"newResponseId\"", file("${path.module}/fragments/frag-responses-id-cache-store.xml")))
+    error_message = "responses-id-cache-store reads the body only for answers that aren't streams."
   }
 }

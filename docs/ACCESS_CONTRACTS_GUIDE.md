@@ -187,6 +187,8 @@ services = [
     jwt_openid_config_url   = null
     required_roles          = []
 
+    usage_events_hold_streams = false
+
     # Mixed asset types
     tool_apis   = []
     tool_limit  = null                  # { calls_per_minute, call_quota, call_quota_period = "Monthly" }
@@ -266,6 +268,7 @@ maps it to a second service (`UAI`) with its own model list and token limit.
 | `enable_response_headers` | `true` | the `UAIG-*` debug response headers | [5.5](#55-debug-response-headers-enable_response_headers) |
 | `semantic_cache` | `false` | answer similar chat prompts from Redis | [5.6](#56-semantic-cache-semantic_cache) |
 | `usage_events` | `false` | one event per request to Event Hubs → Cosmos DB | [5.7](#57-usage-events-usage_events) |
+| `usage_events_hold_streams` | `false` | `true` puts a stream's tokens in its event, but the client gets the answer in one piece at the end | [5.7](#57-usage-events-usage_events) |
 | `jwt_required` | `false` | a valid JWT next to the key | [5.4](#54-authentication-key-jwt-app-roles) |
 | `jwt_audience`, `jwt_issuer`, `jwt_openid_config_url` | `null` = the gateway's | another identity provider for this product | [5.4](#54-authentication-key-jwt-app-roles) |
 | `required_roles` | `[]` | the token must carry one of these app roles | [5.4](#54-authentication-key-jwt-app-roles) |
@@ -494,12 +497,17 @@ recorded:
 
 | `outcome` | Examples |
 |---|---|
-| `response` | the backend answered: tokens from the model's `usage` (or, for streams, the token limit's count) |
+| `response` | the backend answered: tokens from the model's `usage` (streams: see below) |
 | `gateway` | the gateway answered: model not allowed (403), PII blocked (400), mock API, deployments list |
 | `error` | 429 token limit, 403 quota, 5xx backend failures |
 
-A contract without `token_limit` gets a metering-only token limit (100,000,000 TPM) so streamed
-responses still have a token count. Token metrics (`llm-usage`, hourly aggregates) run for every
+Streamed answers reach the client as they arrive, and their events have no tokens: those are in the
+gateway's LLM log ([query](DEPLOYMENT_GUIDE.md#610-usage-and-pii-audit-events-event-hubs)). With
+`usage_events_hold_streams = true` the event has the total, but the client gets the answer in one
+piece at the end. A contract without `token_limit` then gets a metering-only one (100,000,000 TPM)
+for the count.
+
+Token metrics (`llm-usage`, hourly aggregates) run for every
 contract regardless; don't add both in reports. Fields, PII audit events and key rejections:
 [DEPLOYMENT_GUIDE §6.10](DEPLOYMENT_GUIDE.md#610-usage-and-pii-audit-events-event-hubs).
 
@@ -573,8 +581,8 @@ Template: [modules/access-contract/policies/product-policy.xml.tftpl](../modules
         <set-variable name="allowedModels" value="gpt-5.4-mini,fast" />  <!-- allowed_models -->
         <include-fragment fragment-id="validate-model-access" />
         <llm-token-limit counter-key="@(context.Subscription.Id)" tokens-per-minute="2000"
-                         token-quota="50000" token-quota-period="Daily" estimate-prompt-tokens="false"
-                         tokens-consumed-variable-name="tokensConsumed" />  <!-- token_limit -->
+                         token-quota="50000" token-quota-period="Daily"
+                         estimate-prompt-tokens="false" />              <!-- token_limit -->
         <set-variable name="enableResponseHeaders" value="@(true)" />   <!-- enable_response_headers -->
     </inbound>
     <backend><base /></backend>
@@ -591,7 +599,8 @@ Template: [modules/access-contract/policies/product-policy.xml.tftpl](../modules
 
 | Property | Adds |
 |---|---|
-| `usage_events` | `usageEventsEnabled` first; `usage-event` in outbound and on-error; `tokensConsumed` on the token limit (or the metering limit) |
+| `usage_events` | `usageEventsEnabled` first; `usage-event` in outbound and on-error |
+| `usage_events_hold_streams` | `usageEventsHoldStreams`; `tokensConsumed` on the token limit (or a metering limit) |
 | `jwt_required` (+ overrides, roles) | `jwtRequired`, `jwtAudience`, `jwtIssuer`, `jwtOpenIdConfigUrl`, `requiredRoles` |
 | `allowed_models` | `allowedModels` + `validate-model-access` |
 | `token_limit` | `llm-token-limit` |
@@ -634,7 +643,7 @@ services = [{
             <set-variable name="allowedModels" value="gpt-5.4-mini,fast" />
             <include-fragment fragment-id="validate-model-access" />
             <llm-token-limit counter-key="@(context.Subscription.Id)" tokens-per-minute="20000"
-                             estimate-prompt-tokens="false" tokens-consumed-variable-name="tokensConsumed" />
+                             estimate-prompt-tokens="false" />
             <set-variable name="enableResponseHeaders" value="@(true)" />
             <set-variable name="piiAnonymizationEnabled" value="true" />
             <set-variable name="piiInputContent" value="@(context.Request.Body.As<string>(preserveContent: true))" />
@@ -671,7 +680,8 @@ Checklist (to keep what the properties would have given you):
 | everything the API does | `<base />` first in every section |
 | model access | `set-llm-requested-model`, then `allowedModels` + `validate-model-access` |
 | token limit | `llm-token-limit` with `counter-key="@(context.Subscription.Id)"` |
-| usage events | `usageEventsEnabled` = `"true"` right after inbound `<base />`; `usage-event` after `<base />` in outbound **and** on-error; `tokens-consumed-variable-name="tokensConsumed"` on the token limit for stream totals |
+| usage events | `usageEventsEnabled` = `"true"` right after inbound `<base />`; `usage-event` after `<base />` in outbound **and** on-error |
+| held streams | `usageEventsHoldStreams` = `"true"` next to it; `tokens-consumed-variable-name="tokensConsumed"` on the token limit |
 | JWT | `jwtRequired` = `"true"` (+ `jwtAudience`, `jwtIssuer`, `jwtOpenIdConfigUrl`, `requiredRoles`). With a `ProjectManagedIdentity` Foundry connection the plan-time `check` looks for `jwtRequired` in the XML. |
 | response headers | `<set-variable name="enableResponseHeaders" value="@(true)" />` (a boolean expression, not the string `"true"`) |
 | semantic cache | `semanticCacheEnabled` = `"true"` |

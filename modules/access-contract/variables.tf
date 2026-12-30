@@ -41,11 +41,15 @@ variable "services" {
       enable_response_headers  the UAIG-* debug response headers (set-response-headers fragment)
       semantic_cache           serve similar chat completion prompts from the semantic cache (Azure Managed
                                Redis; needs gateway-config semantic_cache.enabled, which also sets the TTL).
+                               Partitioned per subscription and model; streamed requests aren't cached.
       usage_events             one usage event per request to the ai-usage Event Hub (usage-event fragment),
                                stored by the ai-usage-ingestion Logic App in Cosmos DB ai-usage-container:
                                product, subscription, API, model, backend, status and, for LLM calls, the
                                tokens. Applies to every API of the product (LLM, service, tool and agent).
-                               Partitioned per subscription and model; streamed requests aren't cached.
+      usage_events_hold_streams
+                               false: streamed answers reach the client as they arrive; their usage event has
+                               no tokens (those are in the gateway's LLM log). true: the event has the total,
+                               but the client gets a streamed answer in one piece at the end. Needs usage_events.
       jwt_required             also require a valid JWT next to the subscription key (security-handler fragment:
                                Authorization: Bearer <token>; no token or an invalid one -> 401). By default the
                                token is validated against the gateway's identity provider (gateway-config
@@ -81,14 +85,15 @@ variable "services" {
       token_quota        = optional(number)
       token_quota_period = optional(string, "Monthly")
     }))
-    enable_response_headers = optional(bool, true)
-    semantic_cache          = optional(bool, false)
-    usage_events            = optional(bool, false)
-    jwt_required            = optional(bool, false)
-    jwt_audience            = optional(string)
-    jwt_issuer              = optional(string)
-    jwt_openid_config_url   = optional(string)
-    required_roles          = optional(list(string), [])
+    enable_response_headers   = optional(bool, true)
+    semantic_cache            = optional(bool, false)
+    usage_events              = optional(bool, false)
+    usage_events_hold_streams = optional(bool, false)
+    jwt_required              = optional(bool, false)
+    jwt_audience              = optional(string)
+    jwt_issuer                = optional(string)
+    jwt_openid_config_url     = optional(string)
+    required_roles            = optional(list(string), [])
 
     tool_apis = optional(list(string), [])
     tool_limit = optional(object({
@@ -148,6 +153,10 @@ variable "services" {
   validation {
     condition     = alltrue([for s in var.services : (s.tool_limit == null || length(s.tool_apis) > 0) && (s.agent_limit == null || length(s.agent_apis) > 0)])
     error_message = "services[*].tool_limit needs tool_apis, and agent_limit needs agent_apis: without them no request is classified as a tool or agent and the limit would never apply."
+  }
+  validation {
+    condition     = alltrue([for s in var.services : s.usage_events || !s.usage_events_hold_streams])
+    error_message = "services[*].usage_events_hold_streams needs usage_events = true: streams are held only to put their tokens in the usage event."
   }
   validation {
     # The security-handler checks roles and the overrides only inside its jwtRequired branch.

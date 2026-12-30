@@ -6,6 +6,10 @@
              ones the gateway answers itself (rejections) and errors -->
         <set-variable name="usageEventsEnabled" value="true" />
 %{ endif }
+%{ if hold_streams }
+        <!-- Hold streamed answers until they end, so their usage event has the tokens -->
+        <set-variable name="usageEventsHoldStreams" value="true" />
+%{ endif }
 %{ if jwt_required }
         <!-- Require a valid JWT next to the api-key (read by the security-handler fragment). Unset values fall
              back to the gateway's JWT-* named values (gateway-config entra_auth). -->

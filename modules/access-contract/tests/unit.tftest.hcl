@@ -232,17 +232,17 @@ run "usage_events_opt_in" {
   assert {
     condition = (
       can(regex("<outbound>\\s*<base />\\s*<!--[^>]*-->\\s*<include-fragment fragment-id=\"usage-event\" />\\s*</outbound>", azurerm_api_management_product_policy.service["LLM"].xml_content)) &&
-      strcontains(azurerm_api_management_product_policy.service["LLM"].xml_content, "tokens-consumed-variable-name=\"tokensConsumed\"")
+      !strcontains(join("", [for p in azurerm_api_management_product_policy.service : p.xml_content]), "usageEventsHoldStreams") &&
+      !strcontains(join("", [for p in azurerm_api_management_product_policy.service : p.xml_content]), "tokensConsumed")
     )
-    error_message = "usage_events emits the usage event in the product's outbound section; the token limit exposes its count for streams."
+    error_message = "usage_events emits the usage event in the product's outbound section; streams pass through by default, without a token count."
   }
   assert {
     condition = (
       can(regex("<inbound>\\s*<base />\\s*<!--[^>]*-->\\s*<set-variable name=\"usageEventsEnabled\" value=\"true\" />", azurerm_api_management_product_policy.service["LLM"].xml_content)) &&
-      can(regex("<on-error>\\s*<base />\\s*<include-fragment fragment-id=\"usage-event\" />", azurerm_api_management_product_policy.service["LLM"].xml_content)) &&
-      !strcontains(azurerm_api_management_product_policy.service["LLM"].xml_content, "100000000")
+      can(regex("<on-error>\\s*<base />\\s*<include-fragment fragment-id=\"usage-event\" />", azurerm_api_management_product_policy.service["LLM"].xml_content))
     )
-    error_message = "The opt-in variable is set first (rejections in the product and API policies see it); errors are recorded in on-error; a contract with a token limit needs no metering limit."
+    error_message = "The opt-in variable is set first (rejections in the product and API policies see it); errors are recorded in on-error."
   }
   assert {
     condition = (
@@ -251,10 +251,40 @@ run "usage_events_opt_in" {
     )
     error_message = "A service without a token limit gets the usage event too, without blank lines."
   }
+}
+
+run "usage_events_can_hold_streams" {
+  command = plan
+
+  variables {
+    services = [
+      { code = "LLM", endpoint_secret_name = "A", api_key_secret_name = "B", usage_events = true, usage_events_hold_streams = true, token_limit = { tokens_per_minute = 500 } },
+      { code = "DOC", endpoint_secret_name = "C", api_key_secret_name = "D", usage_events = true, usage_events_hold_streams = true },
+    ]
+  }
+
+  assert {
+    condition = (
+      strcontains(azurerm_api_management_product_policy.service["LLM"].xml_content, "<set-variable name=\"usageEventsHoldStreams\" value=\"true\" />") &&
+      strcontains(azurerm_api_management_product_policy.service["LLM"].xml_content, "tokens-per-minute=\"500\" estimate-prompt-tokens=\"false\" tokens-consumed-variable-name=\"tokensConsumed\"") &&
+      !strcontains(azurerm_api_management_product_policy.service["LLM"].xml_content, "100000000")
+    )
+    error_message = "The token limit exposes its count for held streams; a contract with a token limit needs no metering limit."
+  }
   assert {
     condition     = can(regex("<when condition=\"@\\(context.Variables.GetValueOrDefault<string>\\(\"requestedModel\", \"non-llm-request\"\\) != \"non-llm-request\"\\)\">\\s*<llm-token-limit counter-key=\"@\\(context.Subscription.Id\\)\" tokens-per-minute=\"100000000\" estimate-prompt-tokens=\"false\" tokens-consumed-variable-name=\"tokensConsumed\" />", azurerm_api_management_product_policy.service["DOC"].xml_content))
-    error_message = "Without a token limit, LLM requests get a metering-only limit, so streamed responses have a token count."
+    error_message = "Without a token limit, LLM requests get a metering-only limit, so held streams have a token count."
   }
+}
+
+run "holding_streams_needs_usage_events" {
+  command = plan
+
+  variables {
+    services = [{ code = "LLM", endpoint_secret_name = "A", api_key_secret_name = "B", usage_events_hold_streams = true }]
+  }
+
+  expect_failures = [var.services]
 }
 
 run "usage_events_off_keeps_the_token_limit" {

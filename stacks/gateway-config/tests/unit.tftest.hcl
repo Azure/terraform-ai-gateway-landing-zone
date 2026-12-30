@@ -330,9 +330,9 @@ run "usage_events_key_rejections_off_by_default" {
   assert {
     condition = (
       !strcontains(regex("(?s)<log-to-eventhub .*</log-to-eventhub>", local.event_fragments["usage-event"].xml), "context.Response.Body") &&
-      length(regexall("(?s)<when condition=\"@\\{[^\"]*\"usageEventStatus\".{0,900}usageEventsHoldStreams.{0,200}<set-variable name=\"usageEventUsage\"", local.event_fragments["usage-event"].xml)) == 1
+      length(regexall("(?s)<when condition=\"@\\{[^\"]*\"usageEventStatus\".{0,900}\"usageEventsHoldStreams\", \"false\"\\) == \"true\";.{0,200}<set-variable name=\"usageEventUsage\"", local.event_fragments["usage-event"].xml)) == 1
     )
-    error_message = "Only the usageEventUsage step may mention context.Response.Body, and streams can skip it (usageEventsHoldStreams)."
+    error_message = "Only the usageEventUsage step may mention context.Response.Body, and streams skip it unless usageEventsHoldStreams is true."
   }
   assert {
     condition = (
